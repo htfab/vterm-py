@@ -5,16 +5,30 @@ import os
 os.setpgrp()
 pid, fd = os.forkpty()
 if pid == 0:
+    os.environ['LC_ALL'] = 'C'
     os.execv('/bin/bash', ['/bin/bash'])
     exit()
 os.set_blocking(fd, False)
 
+os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = '1'
+import sys
 import signal
 import pygame as pg
 
 COLS, ROWS = 80, 24
 CWIDTH, CHEIGHT = 8, 20
 CXSHIFT, CYSHIFT = -1, 2
+
+verbose = '-v' in sys.argv
+quiet = '-q' in sys.argv
+
+def log_warn(*args):
+    if not quiet:
+        print('[W] ', *args, flush=True)
+
+def log_info(*args):
+    if verbose:
+        print('[I] ', *args, flush=True)
 
 pg.init()
 pg.display.set_caption('Terminal demo')
@@ -50,6 +64,7 @@ class Terminal:
         self.eat_newline = wrap
 
     def proc_esc(self, cmd):
+        log_info('escape: ', cmd)
         if cmd.startswith('('): # set character set
             pass
         elif cmd == '7':   # save cursor position
@@ -64,9 +79,10 @@ class Terminal:
         elif cmd in '=>':  # enter/exit alt keypad mode
             pass
         else:
-            print('escape: ', cmd, flush=True)
+            log_warn('escape: ', cmd)
 
     def proc_csi(self, cmd, args):
+        log_info('csi: ', cmd, args)
         if cmd == 'm':
             self.proc_sgr(args)
         elif cmd == 'H':    # set cursor position
@@ -86,6 +102,8 @@ class Terminal:
                 fwd = i >= self.x
                 if (fwd and mode != 1) or (not fwd and mode != 0):
                     self.framebuffer[self.y][i] = (self.attr, 0)
+        elif cmd == 't':    # mouse tracking
+            pass
         elif cmd in ('?h', '?l'):
             cmd_set = cmd == '?h'
             mode = args[0]
@@ -95,10 +113,12 @@ class Terminal:
                 pass
             elif mode == 25:  # show/hide cursor
                 self.cursor = cmd_set
+            elif mode == 1049:  # alternative screen buffer
+                pass
             else:
-                print('csi: ', cmd, args, flush=True)
+                log_warn('csi: ', cmd, args)
         else:
-            print('csi: ', cmd, args, flush=True)
+            log_warn('csi: ', cmd, args)
 
     def proc_sgr(self, args):
         for sv in args:
@@ -134,7 +154,7 @@ class Terminal:
                 self.color &= 0x0f
                 self.color |= (sv-100) << 4 | 0x80
             else:
-                print('sgr: ', args, flush=True)
+                log_warn('sgr: ', args)
             self.attr = self.color
             if self.bold:
                 self.attr |= 0x08
@@ -219,7 +239,10 @@ key_map = {
     pg.K_LEFT: 'D',
     pg.K_END: 'F',
     pg.K_HOME: 'H',
+    pg.K_PAGEUP: '5~',
+    pg.K_PAGEDOWN: '6~',
 }
+key_ignore = {pg.K_LSHIFT, pg.K_RSHIFT, pg.K_LCTRL, pg.K_RCTRL, pg.K_LALT, pg.K_RALT, pg.K_LMETA, pg.K_RMETA, pg.K_CAPSLOCK}
 
 while True:
     for e in pg.event.get():
@@ -232,15 +255,17 @@ while True:
                 os.write(fd, e.unicode.encode())
             elif e.key in key_map:
                 os.write(fd, ('\x1b['+key_map[e.key]).encode())
+            elif e.key in key_ignore:
+                pass
             else:
-                print('key: ', e.key, e, flush=True)
-        #else:
-        #    print(e, flush=True)
+                log_warn('key: ', e.key, e)
+        else:
+            log_info('event: ', e)
         
     try:
         while True:
             rd = os.read(fd, 1024)
-            print('incoming: ', rd, flush=True)
+            log_info('incoming: ', rd)
             for c in rd:
                 term.putchar(c)
     except BlockingIOError:
