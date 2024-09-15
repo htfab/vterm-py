@@ -86,7 +86,7 @@ class Terminal:
         if cmd == 'm':
             self.proc_sgr(args)
         elif cmd == 'H':    # set cursor position
-            newx, newy, *_ = args + [0]
+            newy, newx, *_ = args + [0]
             self.x = min(max(newx-1, 0), COLS-1)
             self.y = min(max(newy-1, 0), ROWS-1)
         elif cmd == 'J':    # clear screen
@@ -224,6 +224,8 @@ class Terminal:
                 fg = attr & 0x0f
                 if self.cursor and i == self.x and j == self.y:
                     bg, fg = fg, bg
+                #if fg == bg:
+                #    fg = bg ^ 0x08
                 pg.draw.rect(dm, self.palette[bg], pg.Rect(i * CWIDTH, j * CHEIGHT, CWIDTH, CHEIGHT))
                 if cval not in (0x00, 0xad):
                     surf = font.render(chr(cval), True, self.palette[fg])
