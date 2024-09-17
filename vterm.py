@@ -1,13 +1,53 @@
 #!/usr/bin/env python3
 
+import sys
 import os
+from ctypes import *
 
-os.setpgrp()
-pid, fd = os.forkpty()
-if pid == 0:
+verbose = '-v' in sys.argv
+quiet = '-q' in sys.argv
+gui_only = '-g' in sys.argv
+shell_only = '-s' in sys.argv
+if shell_only:
+    try:
+        pty = sys.argv[sys.argv.index('-s') + 1]
+    except IndexError:
+        print("Shell-only mode needs an explicit pty device", file=sys.stderr)
+        exit(1)
+if gui_only and shell_only:
+    print("Gui-only and shell-only modes are incompatible", file=sys.stderr)
+    exit(1)
+
+if gui_only:
+    fd, sh_fd = os.openpty()
+    pty = os.ttyname(sh_fd)
+    print(pty)
+    shell_side = False
+elif shell_only:
+    pid = os.fork()
+    shell_side = (pid == 0)
+    if shell_side:
+        fd = os.open(pty, os.O_RDWR)
+        try:
+            os.login_tty(fd)
+        except AttributeError:
+            os.setsid()
+            os.dup2(fd, 0)  # stdin
+            os.dup2(fd, 1)  # stdout
+            os.dup2(fd, 2)  # stderr
+    else:
+        os.waitpid(pid, 0)
+        exit()
+else:
+    os.setpgrp()
+    pid, fd = os.forkpty()
+    shell_side = (pid == 0)
+
+if shell_side:
     os.environ['LC_ALL'] = 'C'
     os.execv('/bin/bash', ['/bin/bash'])
     exit()
+
 os.set_blocking(fd, False)
 open('/proc/self/comm', 'w').write('vterm')
 
@@ -19,9 +59,6 @@ import pygame as pg
 COLS, ROWS = 80, 24
 CWIDTH, CHEIGHT = 8, 20
 CXSHIFT, CYSHIFT = -1, 2
-
-verbose = '-v' in sys.argv
-quiet = '-q' in sys.argv
 
 def rel_path(path):
     script_dir = os.path.dirname(os.path.realpath(__file__))
@@ -429,7 +466,8 @@ while True:
     for e in pg.event.get():
         if e.type == pg.QUIT:
             pg.quit()
-            os.kill(pid, signal.SIGTERM)
+            if not gui_only:
+                os.kill(pid, signal.SIGTERM)
             exit()
         elif e.type == pg.KEYDOWN:
             if e.unicode:
