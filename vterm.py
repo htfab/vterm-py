@@ -165,14 +165,14 @@ class Terminal:
             line = self.framebuffer[self.y]
             line = line[:self.x] + [(self.attr, 0) for i in range(nchars)] + line[self.x:COLS-nchars]
             self.framebuffer[self.y] = line
-        if cmd == 'A':      # CUU move cursor up
-            self.y = max(self.y-1, 0)
+        elif cmd == 'A':      # CUU move cursor up
+            self.y = max(self.y - max(args[0], 1), 0)
         elif cmd == 'B':    # CUD move cursor down
-            self.y = min(self.y+1, ROWS-1)
+            self.y = min(self.y + max(args[0], 1), ROWS-1)
         elif cmd == 'C':    # CUF move cursor forward
-            self.x = min(self.x+1, COLS-1)
+            self.x = min(self.x + max(args[0], 1), COLS-1)
         elif cmd == 'D':    # CUB move cursor backward
-            self.x = max(self.x-1, 0)
+            self.x = max(self.x - max(args[0], 1), 0)
         elif cmd == 'G':    # CHA set column number
             self.x = min(max(args[0]-1, 0), COLS-1)
         elif cmd == 'H':    # CUP set cursor position
@@ -227,7 +227,7 @@ class Terminal:
             pass
         elif cmd in ('h', 'l'):  # SM/RM set/reset mode
             self.proc_set(args[0], cmd == 'h')
-        elif cmd in ('h', 'l', '?h', '?l'): # DECSET/DECRST set/reset private mode
+        elif cmd in ('?h', '?l'): # DECSET/DECRST set/reset private mode
             self.proc_decset(args[0], cmd == '?h')
         elif cmd in ('?s', '?r'): # XTSAVE/XTRESTORE save/restore private mode
             pass
@@ -460,6 +460,9 @@ key_map = {
     pg.K_PAGEUP: '5~',
     pg.K_PAGEDOWN: '6~',
 }
+raw_key_map = {
+    pg.K_BACKSPACE: '\x7f',
+}
 key_ignore = {pg.K_LSHIFT, pg.K_RSHIFT, pg.K_LCTRL, pg.K_RCTRL, pg.K_LALT, pg.K_RALT, pg.K_LMETA, pg.K_RMETA, pg.K_CAPSLOCK}
 
 while True:
@@ -470,12 +473,14 @@ while True:
                 os.kill(pid, signal.SIGTERM)
             exit()
         elif e.type == pg.KEYDOWN:
-            if e.unicode:
-                os.write(fd, e.unicode.encode())
-            elif e.key in key_map:
+            if e.key in key_map:
                 os.write(fd, ('\x1b['+key_map[e.key]).encode())
+            elif e.key in raw_key_map:
+                os.write(fd, raw_key_map[e.key].encode())
             elif e.key in key_ignore:
                 pass
+            elif e.unicode:
+                os.write(fd, e.unicode.encode())
             else:
                 log_warn('key: ', e.key, e)
         else:
