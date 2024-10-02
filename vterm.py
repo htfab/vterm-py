@@ -72,6 +72,17 @@ def log_info(*args):
     if verbose:
         print('[I] ', *args, flush=True)
 
+def log_debug(*args):
+    if verbose:
+        print('[D] ', *args, flush=True)
+
+def log_esc(s):
+    log_debug('  ' + s)
+
+def log_sub(s):
+    log_debug('    ' + s)
+
+
 pg.init()
 pg.display.set_caption('VTerm')
 pg.display.set_icon(pg.image.load(rel_path('vterm.png')))
@@ -102,6 +113,8 @@ class Terminal:
         self.invert = False
         self.attr = 0x07
         self.cursor = True
+        self.line_drawing = False
+        self.application_keypad = False
 
     def scroll_up(self, origin, lines):
         log_info("scroll_up: ", origin, lines)
@@ -122,26 +135,37 @@ class Terminal:
         self.eat_newline = wrap
 
     def proc_esc(self, cmd):
-        log_info('escape: ', cmd)
-        if cmd.startswith('('): # set character set
-            pass
-        elif cmd == '7':   # save cursor position
+        log_debug('escape: ', cmd)
+        if cmd.startswith('('):
+            log_esc('[ESC (] set character set')
+            if cmd[1:] == '0':
+                self.line_drawing = True
+            else:
+                self.line_drawing = False
+        elif cmd == '7':
+            log_esc('[ESC 7 = DECSC] save cursor position')
             self.saved_x, self.saved_y = self.x, self.y
-        elif cmd == '8':   # restore cursor position
+        elif cmd == '8':
+            log_esc('[ESC 8 = DECRC] restore cursor position')
             self.x, self.y = self.saved_x, self.saved_y
-        elif cmd == 'M':   # reverse line feed
+        elif cmd == 'M':
+            log_esc('[ESC M = RI] reverse line feed')
             if self.y > 0:
                 self.y -= 1
             else:
                 self.scroll_down(self.top, 1)
         elif cmd == 'c':
+            log_esc('[ESC c = RIS] full reset')
             self.reset()
-        elif cmd.startswith('P'):   # device control string
-            pass
-        elif cmd in '=>':  # enter/exit alt keypad mode
-            pass
+        elif cmd.startswith('P'):
+            log_esc('[ESC P = DCS] device control string - unimplemented')
+        elif cmd == '=':
+            log_esc('[ESC = = DECKPAM] application keypad mode')
+            self.application_keypad = True
+        elif cmd == '>':
+            log_esc('[ESC > = DECKPNM] normal keypad mode')
         else:
-            log_warn('escape: ', cmd)
+            log_warn(f'unknown escape: {cmd}')
 
     def clear_screen(self, mode):
         for j in range(ROWS):
@@ -157,128 +181,162 @@ class Terminal:
                 self.framebuffer[self.y][i] = (self.attr, 0)
 
     def proc_csi(self, cmd, args):
-        log_info('csi: ', cmd, args)
+        log_debug(f'csi: {cmd} {args}')
         if cmd and cmd[0] in '<=>%':
             cmd = cmd[1:]
-        if cmd == '@':      # ICH insert blank characters
+        if cmd == '@':
+            log_esc('[CSI @ = ICH] insert blank characters')
             nchars = min(max(args[0], 1), COLS-self.x)
             line = self.framebuffer[self.y]
             line = line[:self.x] + [(self.attr, 0) for i in range(nchars)] + line[self.x:COLS-nchars]
             self.framebuffer[self.y] = line
-        elif cmd == 'A':      # CUU move cursor up
+        elif cmd == 'A':
+            log_esc('[CSI A = CUU] move cursor up')
             self.y = max(self.y - max(args[0], 1), 0)
-        elif cmd == 'B':    # CUD move cursor down
+        elif cmd == 'B':
+            log_esc('[CSI B = CUD] move cursor down')
             self.y = min(self.y + max(args[0], 1), ROWS-1)
-        elif cmd == 'C':    # CUF move cursor forward
+        elif cmd == 'C':
+            log_esc('[CSI C = CUF] move cursor forward')
             self.x = min(self.x + max(args[0], 1), COLS-1)
-        elif cmd == 'D':    # CUB move cursor backward
+        elif cmd == 'D':
+            log_esc('[CSI D = CUB] move cursor backward')
             self.x = max(self.x - max(args[0], 1), 0)
-        elif cmd == 'G':    # CHA set column number
+        elif cmd == 'G':
+            log_esc('[CSI G = CHA] set column number')
             self.x = min(max(args[0]-1, 0), COLS-1)
-        elif cmd == 'H':    # CUP set cursor position
+        elif cmd == 'H':
+            log_esc('[CSI H = CUP] set cursor position')
             newy, newx, *_ = args + [0]
             self.x = min(max(newx-1, 0), COLS-1)
             self.y = min(max(newy-1, 0), ROWS-1)
-        elif cmd == 'J':    # ED clear screen
+        elif cmd == 'J':
+            log_esc('[CSI J = ED] clear screen')
             self.clear_screen(args[0])
-        elif cmd == 'K':    # EL clear line
+        elif cmd == 'K':
+            log_esc('[CSI K = EL] clear line')
             self.clear_line(args[0])
-        elif cmd == 'L':    # IL insert lines
+        elif cmd == 'L':
+            log_esc('[CSI L = IL] insert lines')
             if self.top <= self.y <= self.bottom:
                 self.scroll_down(self.y, max(args[0], 1))
-        elif cmd == 'M':    # DL delete lines
+        elif cmd == 'M':
+            log_esc('[CSI M = DL] delete lines')
             if self.top <= self.y <= self.bottom:
                 self.scroll_up(self.y, max(args[0], 1))
-        elif cmd == 'P':    # DCH delete characters
+        elif cmd == 'P':
+            log_esc('[CSI P = DCH] delete characters')
             nchars = min(max(args[0], 1), COLS-self.x)
             line = self.framebuffer[self.y]
             line = line[:self.x] + line[self.x+nchars:COLS] + [(self.attr, 0) for i in range(nchars)]
             self.framebuffer[self.y] = line
-        elif cmd == 'S':    # SU scroll up
+        elif cmd == 'S':
+            log_esc('[CSI S = SU] scroll up')
             self.scroll_up(self.top, max(args[0], 1))
-        elif cmd == 'T':    # SD scroll down
+        elif cmd == 'T':
+            log_esc('[CSI T = SD] scroll down')
             self.scroll_down(self.top, max(args[0], 1))
-        elif cmd == 'X':    # ECH erase characters
+        elif cmd == 'X':
+            log_esc('[CSI X = ECH] erase characters')
             nchars = min(max(args[0], 1), COLS-self.x)
             line = self.framebuffer[self.y]
             line = line[:self.x] + [(self.attr, 0) for i in range(nchars)] + line[self.x+nchars:COLS]
             self.framebuffer[self.y] = line
-        elif cmd == 'b':    # REP repeat last character
+        elif cmd == 'b':
+            log_esc('[CSI b = REP] repeat last character')
             if self.last_char:
                 for i in range(max(args[0], 1)):
                     self.put_raw_char(self.last_char)
-        elif cmd == 'c':    # DA device attributes
-            pass
-        elif cmd == 'd':    # VPA set row number
+        elif cmd == 'c':
+            log_esc('[CSI c = DA] device attributes - unimplemented')
+        elif cmd == 'd':
+            log_esc('[CSI d = VPA] set row number - unimplemented')
             self.y = min(max(args[0]-1, 0), ROWS-1) 
-        elif cmd == 'm':    # SGR select graphic rendition
+        elif cmd == 'm':
+            log_esc('[CSI m = SGR] select graphic rendition')
             self.proc_sgr(args)
-        elif cmd == 'n':    # DSR device status report
+        elif cmd == 'n':
+            log_esc('[CSI n = DSR] device status report - unimplemented')
+        elif cmd == 'q':
+            log_esc('[CSI q = DECLL] set num/caps/scroll leds - unimplemented')
             pass
-        elif cmd == 'q':    # DECLL set num/caps/scroll leds
-            pass
-        elif cmd == 'r':    # DECSTBM set scrollable region
-            log_info("DECSTBM: ", args)
+        elif cmd == 'r':
+            log_esc('[CSI r = DECSTBM] set scrollable region')
             top, bottom, *_ = args + [ROWS]
             self.top = min(max(top-1, 0), ROWS-1)
             self.bottom = min(max(bottom-1, self.top), ROWS-1)
             self.x, self.y = 0, 0
-        elif cmd == 't':    # XTWINOPS window manipulation
-            pass
-        elif cmd in ('h', 'l'):  # SM/RM set/reset mode
-            self.proc_set(args[0], cmd == 'h')
-        elif cmd in ('?h', '?l'): # DECSET/DECRST set/reset private mode
-            self.proc_decset(args[0], cmd == '?h')
-        elif cmd in ('?s', '?r'): # XTSAVE/XTRESTORE save/restore private mode
-            pass
-        elif cmd == '?m':   # XTQMODKEYS
-            pass
-        elif cmd == '!p':   # DECSTR
+        elif cmd == 't':
+            log_esc('[CSI t = XTWINOPS] window manipulation - unimplemented')
+        elif cmd == 'h':
+            log_esc('[CSI h = SM] set mode')
+            self.proc_sm(args[0], True)
+        elif cmd == 'l':
+            log_esc('[CSI l = RM] reset mode')
+            self.proc_sm(args[0], False)
+        elif cmd == '?h':
+            log_esc('[CSI ? h = DECSET] set private mode')
+            self.proc_decset(args[0], True)
+        elif cmd == '?l':
+            log_esc('[CSI ? l = DECRST] reset private mode')
+            self.proc_decset(args[0], False)
+        elif cmd == '?s':
+            log_esc('[CSI ? s = XTSAVE] save private mode - unimplemented')
+        elif cmd == '?r':
+            log_esc('[CSI ? r = XTRESTORE] restore private mode - unimplemented')
+        elif cmd == '?m':
+            log_esc('[CSI ? m = XTQMODKEYS] query key modifier options - unimplemented')
+        elif cmd == '!p':
+            log_esc('[CSI ! p = DECSTR] soft reset')
             self.reset()
         else:
-            log_warn('csi: ', cmd, args)
+            log_warn(f'unknown csi: {cmd} {args}')
 
-    def proc_set(self, mode, value):
-        if mode == 4:       # insert mode
-            pass
+    def proc_sm(self, mode, value):
+        log_esc('sm: {mode} {value}')
+        if mode == 4:
+            log_sub('[SM 4 = IRM] insert mode - unimplemented')
         else:
-            log_warn('set: ', mode, value)
+            log_warn(f'unknown sm: {mode} {value}')
 
     def proc_decset(self, mode, value):
-        if mode == 1:       # cursor key mode
-            pass
-        elif mode == 3:     # 132 column mode
-            pass
-        elif mode == 4:     # smooth scroll
-            pass
-        elif mode == 7:     # auto-wrap mode
-            pass
-        elif mode == 12:    # set cursor blinking
-            pass
-        elif mode == 25:    # show/hide cursor
+        log_esc(f'decset: {mode} {value}')
+        if mode == 1:
+            log_sub('[DECSET 1 = DECCKM] application cursor keys - unimplemented')
+        elif mode == 3:
+            log_sub('[DECSET 3 = DECCOLM] 132 column mode - unimplemented')
+        elif mode == 4:
+            log_sub('[DECSET 4 = DECSCLM] smooth scroll - unimplemented')
+        elif mode == 7:
+            log_sub('[DECSET 7 = DECAWM] auto-wrap mode - unimplemented')
+        elif mode == 12:
+            log_sub('[DECSET 12] set cursor blinking - unimplemented')
+        elif mode == 25:
+            log_sub('[DECSET 25 = DECTCEM] show/hide cursor')
             self.cursor = value
-        elif mode == 69:    # left and right margin mode
-            pass
-        elif mode == 1000:  # xterm mouse protocol
-            pass
-        elif mode == 1002:  # mouse motion tracking
-            pass
-        elif mode == 1003:  # all motion mouse tracking
-            pass
-        elif mode == 1004:  # focus reporting
-            pass
-        elif mode == 1005:  # utf-8 mouse mode
-            pass
-        elif mode == 1006:  # sgr mouse mode
-            pass
-        elif mode == 1049:  # alternative screen buffer
+        elif mode == 69:
+            log_sub('[DECSET 69 = DECLRMM] left and right margin mode - unimplemented')
+        elif mode == 1000:
+            log_sub('[DECSET 1000] xterm mouse protocol - unimplemented')
+        elif mode == 1002:
+            log_sub('[DECSET 1002] mouse motion tracking - unimplemented')
+        elif mode == 1003:
+            log_sub('[DECSET 1003] all motion mouse tracking - unimplemented')
+        elif mode == 1004:
+            log_sub('[DECSET 1004] focus reporting - unimplemented')
+        elif mode == 1005:
+            log_sub('[DECSET 1005] utf-8 mouse mode - unimplemented')
+        elif mode == 1006:
+            log_sub('[DECSET 1006] sgr mouse mode - unimplemented')
+        elif mode == 1049:
+            log_sub('[DECSET 1049] alternative screen buffer')
             self.reset()
-        elif mode == 2004:  # bracketed paste mode
-            pass
-        elif mode == 7727:  # application escape key mode
-            pass
+        elif mode == 2004:
+            log_sub('[DECSET 2004] bracketed paste mode - unimplemented')
+        elif mode == 7727:
+            log_sub('[DECSET 7727] application escape key mode - unimplemented')
         else:
-            log_warn('decset: ', mode, value)
+            log_warn(f'unknown decset: {mode} {value}')
 
     @staticmethod
     def proj_color(r, g, b):
@@ -328,43 +386,67 @@ class Terminal:
     def proc_sgr(self, args):
         ai = iter(args)
         for sv in ai:
-            if sv == 0:             # regular
+            if sv == 0:
+                log_sub('[SGR 0] regular')
                 self.color = 0x07
                 self.bold = False
                 self.invert = False
-            elif sv == 1:           # bold
+            elif sv == 1:
+                log_sub('[SGR 1] bold')
                 self.bold = True
             elif sv in (2, 22, 23): # faint; not bold; not bold, not italic
+                if sv == 2:
+                    log_sub('[SGR 2] faint - implemented as not bold')
+                elif sv == 22:
+                    log_sub('[SGR 22] not bold')
+                elif sv == 23:
+                    log_sub('[SGR 23] not bold, not italic - implemented as not bold')
                 self.bold = False
-            elif sv in (4, 9, 24, 29): # underline; crossed out; no underline; not crossed out
-                pass
-            elif sv == 7:           # invert
+            elif sv == 4:
+                log_sub('[SGR 4] underline - unimplemented')
+            elif sv == 24:
+                log_sub('[SGR 24] no underline - unimplemented')
+            elif sv == 9:
+                log_sub('[SGR 9] crossed out - unimplemented')
+            elif sv == 29:
+                log_sub('[SGR 29] not crossed out - unimplemented')
+            elif sv == 7:
+                log_sub('[SGR 7] inverted')
                 self.invert = True
-            elif sv == 27:          # not inverted
+            elif sv == 27:
+                log_sub('[SGR 27] not inverted')
                 self.invert = False
-            elif 30 <= sv <= 37:    # foreground color
+            elif 30 <= sv <= 37:
+                log_sub(f'[SGR {sv}] foreground color')
                 self.color &= 0xf0
                 self.color |= (sv-30)
-            elif sv == 38:          # custom foreground color
+            elif sv == 38:
+                log_sub('[SGR 38] custom foreground color')
                 self.color = (self.color & 0xf0) | Terminal.parse_color(ai, self.color & 0x0f)
-            elif sv == 39:          # default foreground color
+            elif sv == 39:
+                log_sub('[SGR 39] default foreground color')
                 self.color &= 0xf0
                 self.color |= 0x07
-            elif 40 <= sv <= 47:    # background color
+            elif 40 <= sv <= 47:
+                log_sub(f'[SGR {sv}] background color')
                 self.color &= 0x0f
                 self.color |= (sv-40) << 4
-            elif sv == 48:          # custom background color
+            elif sv == 48:
+                log_sub('[SGR 48] custom background color')
                 self.color = (self.color & 0x0f) | Terminal.parse_color(ai, (self.color & 0xf0) >> 4) << 4
-            elif sv == 49:          # default background color
+            elif sv == 49:
+                log_sub('[SGR 49] default background color')
                 self.color &= 0x0f
-            elif 90 <= sv <= 97:    # foreground color, bright
+            elif 90 <= sv <= 97:
+                log_sub(f'[SGR {sv}] foreground color, bright')
                 self.color &= 0xf0
                 self.color |= (sv-90) | 0x08
-            elif 100 <= sv <= 107:  # background color, bright
+            elif 100 <= sv <= 107:
+                log_sub(f'[SGR {sv}] background color, bright')
                 self.color &= 0x0f
                 self.color |= (sv-100) << 4 | 0x80
             else:
-                log_warn('sgr: ', args)
+                log_warn(f'unknown sgr: {args}')
             self.attr = self.color
             if self.bold:
                 self.attr |= 0x08
@@ -393,6 +475,8 @@ class Terminal:
                         args = seq.split(';')
                         args = [sa if sa else '0' for sa in args]
                         args = [int(sa) for sa in args if sa.isnumeric()]
+                        if not args:
+                            args = [0]
                         self.proc_csi(cmd, args)
                         self.escape = False
                 elif 0x20 <= fc <= 0x5b:
@@ -424,12 +508,22 @@ class Terminal:
             self.last_char = char
             self.put_raw_char(char)
 
+    def line_drawing_map(self, char):
+        ld_map = ' ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·'
+        if 0x5f <= char <= 0x7ee:
+            return ord(ld_map[char-0x5f])
+        else:
+            return char
+
     def put_raw_char(self, char):
-        self.framebuffer[self.y][self.x] = (self.attr, char)
-        self.x += 1
-        if self.x >= COLS:
-            self.line_feed(True)
-            self.x = 0
+        if self.line_drawing:
+            char = self.line_drawing_map(char)
+        if 0 <= self.x < COLS and 0 <= self.y < ROWS:
+            self.framebuffer[self.y][self.x] = (self.attr, char)
+            self.x += 1
+            if self.x >= COLS:
+                self.line_feed(True)
+                self.x = 0
 
     def show(self):
         dm.fill((0, 0, 0))
@@ -451,19 +545,36 @@ class Terminal:
 
 term = Terminal()
 key_map = {
-    pg.K_UP: 'A',
-    pg.K_DOWN: 'B',
-    pg.K_RIGHT: 'C',
-    pg.K_LEFT: 'D',
-    pg.K_END: 'F',
-    pg.K_HOME: 'H',
-    pg.K_PAGEUP: '5~',
-    pg.K_PAGEDOWN: '6~',
+    pg.K_UP: '[A',
+    pg.K_DOWN: '[B',
+    pg.K_RIGHT: '[C',
+    pg.K_LEFT: '[D',
+    pg.K_END: '[F',
+    pg.K_HOME: '[H',
+    pg.K_PAGEUP: '[5~',
+    pg.K_PAGEDOWN: '[6~',
+    pg.K_INSERT: '[2~',
+    pg.K_DELETE: '[3~',
+    pg.K_F1: 'OP',
+    pg.K_F2: 'OQ',
+    pg.K_F3: 'OR',
+    pg.K_F4: 'OS',
+    pg.K_F5: '[15~',
+    pg.K_F6: '[17~',
+    pg.K_F7: '[18~',
+    pg.K_F8: '[19~',
+    pg.K_F9: '[20~',
+    pg.K_F10: '[21~',
+    pg.K_F11: '[23~',
+    pg.K_F12: '[24~',
 }
 raw_key_map = {
     pg.K_BACKSPACE: '\x7f',
 }
 key_ignore = {pg.K_LSHIFT, pg.K_RSHIFT, pg.K_LCTRL, pg.K_RCTRL, pg.K_LALT, pg.K_RALT, pg.K_LMETA, pg.K_RMETA, pg.K_CAPSLOCK}
+
+event_ignore = {pg.MOUSEMOTION, pg.WINDOWSHOWN, pg.WINDOWHIDDEN, pg.WINDOWFOCUSGAINED, pg.WINDOWFOCUSLOST, pg.WINDOWTAKEFOCUS,
+                pg.WINDOWEXPOSED, pg.WINDOWMOVED, pg.WINDOWENTER, pg.WINDOWLEAVE, pg.ACTIVEEVENT, pg.VIDEOEXPOSE, pg.AUDIODEVICEADDED}
 
 while True:
     for e in pg.event.get():
@@ -474,7 +585,11 @@ while True:
             exit()
         elif e.type == pg.KEYDOWN:
             if e.key in key_map:
-                os.write(fd, ('\x1b['+key_map[e.key]).encode())
+                mapped_key = key_map[e.key]
+                if term.application_keypad:
+                    if mapped_key[0] == '[' and mapped_key[1].isalpha():
+                        mapped_key = 'O' + mapped_key[1:]
+                os.write(fd, ('\x1b' + mapped_key).encode())
             elif e.key in raw_key_map:
                 os.write(fd, raw_key_map[e.key].encode())
             elif e.key in key_ignore:
@@ -483,8 +598,11 @@ while True:
                 os.write(fd, e.unicode.encode())
             else:
                 log_warn('key: ', e.key, e)
+        elif e.type in event_ignore:
+            pass
         else:
-            log_info('event: ', e)
+            en = pg.event.event_name(e.type)
+            log_info('event: ', en, e.dict)
         
     try:
         while True:
