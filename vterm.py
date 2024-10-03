@@ -240,7 +240,7 @@ class Terminal:
         log_debug(f'csi: {cmd} {args}')
         if cmd and cmd[0] in '<=>%':
             cmd = cmd[1:]
-        if cmd in '@ABCDGHJKLMPSTXbd':
+        if cmd in '@ABCDGHJKLMPSTXbdf':
             self.cancel_deferred_wrap()
         if cmd == '@':
             log_esc('[CSI @ = ICH] insert blank characters')
@@ -579,7 +579,7 @@ class Terminal:
     def put_char(self, char):
         if not self.escape and char != 0x1b:
             self.last_char = ''
-        if self.escape:
+        if self.escape and char >= 0x20:
             if char in (0x9c, 0x5c, 0x07):
                 self.escape = False
             elif self.esc_buf:
@@ -619,6 +619,8 @@ class Terminal:
         elif char == 0x09:  # tab
             self.x = min(((self.x // 8) + 1) * 8, COLS-1)
         elif char == 0x0a:  # line feed
+            self.line_feed()
+        elif char == 0x0b:  # vertical tab
             self.line_feed()
         elif char == 0x0c:  # form feed
             self.cancel_deferred_wrap()
