@@ -90,7 +90,13 @@ dm = pg.display.set_mode((640, 480))
 dm.fill((0, 0, 0))
 clk = pg.time.Clock()
 font = pg.font.SysFont("Hack", 14)
-pg.key.set_repeat(600, 40)
+
+def set_key_repeat(value):
+    if value:
+        pg.key.set_repeat(600, 40)
+    else:
+        pg.key.set_repeat(0)
+
 
 class Terminal:
 
@@ -103,6 +109,7 @@ class Terminal:
                         (85, 85, 85), (255, 85, 85), (85, 255, 85), (255, 255, 85), (85, 85, 255), (255, 85, 255), (85, 255, 255), (255, 255, 255)]
 
     def reset(self):
+        set_key_repeat(True)
         self.framebuffer = [[(7, 0) for i in range(COLS)] for j in range(ROWS)]
         self.x, self.y = 0, 0
         self.top, self.bottom = 0, ROWS-1
@@ -114,7 +121,8 @@ class Terminal:
         self.attr = 0x07
         self.cursor = True
         self.line_drawing = False
-        self.application_keypad = False
+        self.reverse_video = False
+        self.app_cursor_keys = False
 
     def scroll_up(self, origin, lines):
         log_info("scroll_up: ", origin, lines)
@@ -148,8 +156,15 @@ class Terminal:
         elif cmd == '8':
             log_esc('[ESC 8 = DECRC] restore cursor position')
             self.x, self.y = self.saved_x, self.saved_y
+        elif cmd == 'D':
+            log_esc('[ESC D = IND] index')
+            self.line_feed(False)
+        elif cmd == 'E':
+            log_esc('[ESC E = NEL] next line')
+            self.line_feed(False)
+            self.x = 0
         elif cmd == 'M':
-            log_esc('[ESC M = RI] reverse line feed')
+            log_esc('[ESC M = RI] reverse index')
             if self.y > 0:
                 self.y -= 1
             else:
@@ -157,20 +172,23 @@ class Terminal:
         elif cmd == 'c':
             log_esc('[ESC c = RIS] full reset')
             self.reset()
+        elif cmd == '#8':
+            log_esc('[ESC # 8 = DECALN] screen alignment test')
+            self.framebuffer = [[(0x07, ord('E'))] * COLS for _ in range(ROWS)]
+            self.x, self.y = 0, 0
         elif cmd.startswith('P'):
             log_esc('[ESC P = DCS] device control string - unimplemented')
         elif cmd == '=':
-            log_esc('[ESC = = DECKPAM] application keypad mode')
-            self.application_keypad = True
+            log_esc('[ESC = = DECKPAM] application keypad mode - unimplemented')
         elif cmd == '>':
-            log_esc('[ESC > = DECKPNM] normal keypad mode')
+            log_esc('[ESC > = DECKPNM] normal keypad mode - unimplemented')
         else:
             log_warn(f'unknown escape: {cmd}')
 
     def clear_screen(self, mode):
         for j in range(ROWS):
             for i in range(COLS):
-                fwd = (j, i) >= (self.x, self.y)
+                fwd = (j, i) >= (self.y, self.x)
                 if (fwd and mode != 1) or (not fwd and mode != 0):
                     self.framebuffer[j][i] = (self.attr, 0)
 
@@ -250,8 +268,13 @@ class Terminal:
         elif cmd == 'c':
             log_esc('[CSI c = DA] device attributes - unimplemented')
         elif cmd == 'd':
-            log_esc('[CSI d = VPA] set row number - unimplemented')
+            log_esc('[CSI d = VPA] set row number')
             self.y = min(max(args[0]-1, 0), ROWS-1) 
+        elif cmd == 'f':
+            log_esc('[CSI f = HVP] horizontal vertical position') # same impl as CUP
+            newy, newx, *_ = args + [0]
+            self.x = min(max(newx-1, 0), COLS-1)
+            self.y = min(max(newy-1, 0), ROWS-1)
         elif cmd == 'm':
             log_esc('[CSI m = SGR] select graphic rendition')
             self.proc_sgr(args)
@@ -301,40 +324,48 @@ class Terminal:
 
     def proc_decset(self, mode, value):
         log_esc(f'decset: {mode} {value}')
+        impl = ' - unimplemented' if value else ''
         if mode == 1:
-            log_sub('[DECSET 1 = DECCKM] application cursor keys - unimplemented')
+            log_sub('[DECSET 1 = DECCKM] application cursor keys')
+            self.app_cursor_keys = value
         elif mode == 3:
-            log_sub('[DECSET 3 = DECCOLM] 132 column mode - unimplemented')
+            log_sub('[DECSET 3 = DECCOLM] 132 column mode' + impl)
         elif mode == 4:
-            log_sub('[DECSET 4 = DECSCLM] smooth scroll - unimplemented')
+            log_sub('[DECSET 4 = DECSCLM] smooth scroll' + impl)
+        elif mode == 5:
+            log_sub('[DECSET 5 = DECSCNM] reverse video')
+            self.reverse_video = value
         elif mode == 7:
             log_sub('[DECSET 7 = DECAWM] auto-wrap mode - unimplemented')
+        elif mode == 8:
+            log_sub('[DECSET 8 = DECARM] auto-repeat keys')
+            set_key_repeat(value)
         elif mode == 12:
-            log_sub('[DECSET 12] set cursor blinking - unimplemented')
+            log_sub('[DECSET 12] set cursor blinking' + impl)
         elif mode == 25:
             log_sub('[DECSET 25 = DECTCEM] show/hide cursor')
             self.cursor = value
         elif mode == 69:
-            log_sub('[DECSET 69 = DECLRMM] left and right margin mode - unimplemented')
+            log_sub('[DECSET 69 = DECLRMM] left and right margin mode' + impl)
         elif mode == 1000:
-            log_sub('[DECSET 1000] xterm mouse protocol - unimplemented')
+            log_sub('[DECSET 1000] xterm mouse protocol' + impl)
         elif mode == 1002:
-            log_sub('[DECSET 1002] mouse motion tracking - unimplemented')
+            log_sub('[DECSET 1002] mouse motion tracking' + impl)
         elif mode == 1003:
-            log_sub('[DECSET 1003] all motion mouse tracking - unimplemented')
+            log_sub('[DECSET 1003] all motion mouse tracking' + impl)
         elif mode == 1004:
-            log_sub('[DECSET 1004] focus reporting - unimplemented')
+            log_sub('[DECSET 1004] focus reporting' + impl)
         elif mode == 1005:
-            log_sub('[DECSET 1005] utf-8 mouse mode - unimplemented')
+            log_sub('[DECSET 1005] utf-8 mouse mode' + impl)
         elif mode == 1006:
-            log_sub('[DECSET 1006] sgr mouse mode - unimplemented')
+            log_sub('[DECSET 1006] sgr mouse mode' + impl)
         elif mode == 1049:
-            log_sub('[DECSET 1049] alternative screen buffer')
+            log_sub('[DECSET 1049] alternative screen buffer - fallback implementation')
             self.reset()
         elif mode == 2004:
-            log_sub('[DECSET 2004] bracketed paste mode - unimplemented')
+            log_sub('[DECSET 2004] bracketed paste mode' + impl)
         elif mode == 7727:
-            log_sub('[DECSET 7727] application escape key mode - unimplemented')
+            log_sub('[DECSET 7727] application escape key mode' + impl)
         else:
             log_warn(f'unknown decset: {mode} {value}')
 
@@ -516,6 +547,7 @@ class Terminal:
             return char
 
     def put_raw_char(self, char):
+        log_debug(f'char: {char}, {chr(char)}')
         if self.line_drawing:
             char = self.line_drawing_map(char)
         if 0 <= self.x < COLS and 0 <= self.y < ROWS:
@@ -532,6 +564,8 @@ class Terminal:
                 attr, cval = self.framebuffer[j][i]
                 bg = (attr & 0xf0) >> 4
                 fg = attr & 0x0f
+                if self.reverse_video:
+                    bg, fg = fg, bg
                 if self.cursor and i == self.x and j == self.y:
                     bg, fg = fg, bg
                 #if fg == bg:
@@ -573,8 +607,9 @@ raw_key_map = {
 }
 key_ignore = {pg.K_LSHIFT, pg.K_RSHIFT, pg.K_LCTRL, pg.K_RCTRL, pg.K_LALT, pg.K_RALT, pg.K_LMETA, pg.K_RMETA, pg.K_CAPSLOCK}
 
-event_ignore = {pg.MOUSEMOTION, pg.WINDOWSHOWN, pg.WINDOWHIDDEN, pg.WINDOWFOCUSGAINED, pg.WINDOWFOCUSLOST, pg.WINDOWTAKEFOCUS,
-                pg.WINDOWEXPOSED, pg.WINDOWMOVED, pg.WINDOWENTER, pg.WINDOWLEAVE, pg.ACTIVEEVENT, pg.VIDEOEXPOSE, pg.AUDIODEVICEADDED}
+event_ignore = {pg.MOUSEMOTION, pg.WINDOWSHOWN, pg.WINDOWCLOSE, pg.WINDOWHIDDEN, pg.WINDOWFOCUSGAINED, pg.WINDOWFOCUSLOST,
+                pg.WINDOWTAKEFOCUS, pg.WINDOWEXPOSED, pg.WINDOWMOVED, pg.WINDOWENTER, pg.WINDOWLEAVE, pg.ACTIVEEVENT,
+                pg.VIDEOEXPOSE, pg.AUDIODEVICEADDED}
 
 while True:
     for e in pg.event.get():
@@ -586,7 +621,7 @@ while True:
         elif e.type == pg.KEYDOWN:
             if e.key in key_map:
                 mapped_key = key_map[e.key]
-                if term.application_keypad:
+                if term.app_cursor_keys:
                     if mapped_key[0] == '[' and mapped_key[1].isalpha():
                         mapped_key = 'O' + mapped_key[1:]
                 os.write(fd, ('\x1b' + mapped_key).encode())
