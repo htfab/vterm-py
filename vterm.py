@@ -2,7 +2,16 @@
 
 import sys
 import os
-from ctypes import *
+import signal
+
+COLS, ROWS = 80, 24
+#COLS, ROWS = 120, 36
+#COLS, ROWS = 160, 48
+CWIDTH, CHEIGHT = 8, 20
+CXSHIFT, CYSHIFT = -1, 2
+HMARGIN, VMARGIN = 3, 0
+BIDIR = True
+#BIDIR = False
 
 verbose = '-v' in sys.argv
 quiet = '-q' in sys.argv
@@ -39,12 +48,14 @@ elif shell_only:
         os.waitpid(pid, 0)
         exit()
 else:
-    os.setpgrp()
     pid, fd = os.forkpty()
     shell_side = (pid == 0)
 
 if shell_side:
     #os.environ['LC_ALL'] = 'C'
+    os.environ['TERM'] = 'xterm'
+    os.environ['COLUMNS'] = str(COLS)
+    os.environ['LINES'] = str(ROWS)
     os.execv('/bin/bash', ['/bin/bash'])
     exit()
 
@@ -55,10 +66,6 @@ os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = '1'
 import sys
 import signal
 import pygame as pg
-
-COLS, ROWS = 80, 24
-CWIDTH, CHEIGHT = 8, 20
-CXSHIFT, CYSHIFT = -1, 2
 
 def rel_path(path):
     script_dir = os.path.dirname(os.path.realpath(__file__))
@@ -86,7 +93,7 @@ def log_sub(s):
 pg.init()
 pg.display.set_caption('VTerm')
 pg.display.set_icon(pg.image.load(rel_path('vterm.png')))
-dm = pg.display.set_mode((640, 480))
+dm = pg.display.set_mode((COLS*CWIDTH+2*HMARGIN, ROWS*CHEIGHT+2*VMARGIN))
 dm.fill((0, 0, 0))
 clk = pg.time.Clock()
 font = pg.font.SysFont("Hack", 14)
@@ -115,17 +122,20 @@ class Terminal:
         self.framebuffer = [[(7, 0) for i in range(COLS)] for j in range(ROWS)]
         self.x, self.y = 0, 0
         self.deferred_wrap = False
+        self.line_drawing = False
         self.top, self.bottom = 0, ROWS-1
         self.saved_x, self.saved_y = 0, 0
         self.saved_deferred_wrap = False
+        self.saved_line_drawing = False
         self.color = 0x07
         self.bold = False
         self.invert = False
         self.attr = 0x07
         self.cursor = True
-        self.line_drawing = False
+        self.wrap = True
         self.reverse_video = False
         self.app_cursor_keys = False
+        self.origin_mode = False
 
     def scroll_up(self, origin, lines):
         log_info("scroll_up: ", origin, lines)
@@ -155,10 +165,12 @@ class Terminal:
             log_esc('[ESC 7 = DECSC] save cursor position')
             self.saved_x, self.saved_y = self.x, self.y
             self.saved_deferred_wrap = self.deferred_wrap
+            self.saved_line_drawing = self.line_drawing
         elif cmd == '8':
             log_esc('[ESC 8 = DECRC] restore cursor position')
             self.x, self.y = self.saved_x, self.saved_y
             self.deferred_wrap = self.saved_deferred_wrap
+            self.line_drawing = self.saved_line_drawing
         elif cmd == 'D':
             log_esc('[ESC D = IND] index')
             self.line_feed()
@@ -226,11 +238,17 @@ class Terminal:
         elif cmd == 'G':
             log_esc('[CSI G = CHA] set column number')
             self.x = min(max(args[0]-1, 0), COLS-1)
-        elif cmd == 'H':
-            log_esc('[CSI H = CUP] set cursor position')
+        elif cmd == 'H' or cmd == 'f':
+            if cmd == 'H':
+                log_esc('[CSI H = CUP] set cursor position')
+            else:
+                log_esc('[CSI f = HVP] horizontal vertical position')
             newy, newx, *_ = args + [0]
             self.x = min(max(newx-1, 0), COLS-1)
-            self.y = min(max(newy-1, 0), ROWS-1)
+            if self.origin_mode:
+                self.y = min(max(newy-1, 0) + self.top, self.bottom-1)
+            else:
+                self.y = min(max(newy-1, 0), ROWS-1)
         elif cmd == 'J':
             log_esc('[CSI J = ED] clear screen')
             self.clear_screen(args[0])
@@ -269,20 +287,31 @@ class Terminal:
                 for i in range(max(args[0], 1)):
                     self.put_raw_char(self.last_char)
         elif cmd == 'c':
-            log_esc('[CSI c = DA] device attributes - unimplemented')
+            log_esc('[CSI c = DA] device attributes')
+            if BIDIR:
+                os.write(fd, '\x1b[?6c'.encode())
+            else:
+                log_info('DA suppressed in unidirectional mode')            
         elif cmd == 'd':
             log_esc('[CSI d = VPA] set row number')
             self.y = min(max(args[0]-1, 0), ROWS-1) 
-        elif cmd == 'f':
-            log_esc('[CSI f = HVP] horizontal vertical position') # same impl as CUP
-            newy, newx, *_ = args + [0]
-            self.x = min(max(newx-1, 0), COLS-1)
-            self.y = min(max(newy-1, 0), ROWS-1)
         elif cmd == 'm':
             log_esc('[CSI m = SGR] select graphic rendition')
             self.proc_sgr(args)
         elif cmd == 'n':
-            log_esc('[CSI n = DSR] device status report - unimplemented')
+            log_esc('[CSI n = DSR] device status report')
+            if BIDIR:
+                if args[0] == 5:
+                    os.write(fd, '\x1b[0n'.encode())
+                elif args[0] == 6:
+                    xpos, ypos = self.x, self.y
+                    if self.origin_mode:
+                        ypos -= self.top
+                    os.write(fd, f'\x1b[{ypos+1};{xpos+1}R'.encode())
+                else:
+                    log_warn('unknown DSR type')
+            else:
+                log_info('DSR suppressed in unidirectional mode')
         elif cmd == 'q':
             log_esc('[CSI q = DECLL] set num/caps/scroll leds - unimplemented')
             pass
@@ -291,7 +320,10 @@ class Terminal:
             top, bottom, *_ = args + [ROWS]
             self.top = min(max(top-1, 0), ROWS-1)
             self.bottom = min(max(bottom-1, self.top), ROWS-1)
-            self.x, self.y = 0, 0
+            if self.origin_mode:
+                self.x, self.y = 0, top
+            else:
+                self.x, self.y = 0, 0
         elif cmd == 't':
             log_esc('[CSI t = XTWINOPS] window manipulation - unimplemented')
         elif cmd == 'h':
@@ -339,9 +371,13 @@ class Terminal:
             log_sub('[DECSET 5 = DECSCNM] reverse video')
             self.reverse_video = value
         elif mode == 6:
-            log_sub('[DECSET 6 = DECOM] origin mode - unimplemented')
+            log_sub('[DECSET 6 = DECOM] origin mode')
+            self.origin_mode = value
         elif mode == 7:
-            log_sub('[DECSET 7 = DECAWM] auto-wrap mode - unimplemented')
+            log_sub('[DECSET 7 = DECAWM] auto-wrap mode')
+            self.wrap = value
+            if not value:
+                self.deferred_wrap = False
         elif mode == 8:
             log_sub('[DECSET 8 = DECARM] auto-repeat keys')
             set_key_repeat(value)
@@ -509,11 +545,12 @@ class Terminal:
                 log_warn(f'invalid utf8 input: byte {byte}')
 
     def put_char(self, char):
+        dirty_check = None
+        if self.deferred_wrap:
+            dirty_check = hash(str((self.x, self.y, self.framebuffer)))
         if not self.escape and char != 0x1b:
             self.last_char = ''
         if self.escape:
-            if self.deferred_wrap:
-                dirty_check = hash(str((self.x, self.y, self.framebuffer)))
             if char in (0x9c, 0x5c, 0x07):
                 self.escape = False
             elif self.esc_buf:
@@ -544,17 +581,13 @@ class Terminal:
             else:
                 self.proc_esc(chr(char))
                 self.escape = False
-            if self.deferred_wrap:
-                if dirty_check != hash(str((self.x, self.y, self.framebuffer))):
-                    log_debug('deferred wrap deactivated')
-                    self.deferred_wrap = False
         elif char == 0x07:  # bell
             pass
         elif char == 0x08:  # backspace
             if self.x > 0:
                 self.x -= 1
         elif char == 0x09:  # tab
-            pass
+            self.x = min(((self.x // 8) + 1) * 8, COLS-1)
         elif char == 0x0a:  # line feed
             self.line_feed()
             self.x = 0
@@ -568,6 +601,10 @@ class Terminal:
         else:
             self.last_char = char
             self.put_raw_char(char)
+        if dirty_check is not None and self.deferred_wrap:
+            if dirty_check != hash(str((self.x, self.y, self.framebuffer))):
+                log_debug('deferred wrap deactivated')
+                self.deferred_wrap = False
 
     def line_drawing_map(self, char):
         ld_map = ' ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·'
@@ -588,7 +625,7 @@ class Terminal:
                 self.deferred_wrap = False
             self.framebuffer[self.y][self.x] = (self.attr, char)
             self.x += 1
-            if self.x >= COLS:
+            if self.x >= COLS and self.wrap:
                 log_debug('deferred wrap activated')
                 self.deferred_wrap = True
                 self.x -= 1
@@ -606,10 +643,10 @@ class Terminal:
                     bg, fg = fg, bg
                 #if fg == bg:
                 #    fg = bg ^ 0x08
-                pg.draw.rect(dm, self.palette[bg], pg.Rect(i * CWIDTH, j * CHEIGHT, CWIDTH, CHEIGHT))
+                pg.draw.rect(dm, self.palette[bg], pg.Rect(i * CWIDTH + HMARGIN, j * CHEIGHT + VMARGIN, CWIDTH, CHEIGHT))
                 if cval not in (0x00, 0xad):
                     surf = font.render(chr(cval), True, self.palette[fg])
-                    dm.blit(surf, (i * CWIDTH + CXSHIFT, j * CHEIGHT + CYSHIFT))
+                    dm.blit(surf, (i * CWIDTH + CXSHIFT + HMARGIN, j * CHEIGHT + CYSHIFT + VMARGIN))
         pg.display.flip()
 
 
@@ -647,6 +684,12 @@ event_ignore = {pg.MOUSEMOTION, pg.WINDOWSHOWN, pg.WINDOWCLOSE, pg.WINDOWHIDDEN,
                 pg.WINDOWTAKEFOCUS, pg.WINDOWEXPOSED, pg.WINDOWMOVED, pg.WINDOWENTER, pg.WINDOWLEAVE, pg.ACTIVEEVENT,
                 pg.VIDEOEXPOSE, pg.AUDIODEVICEADDED}
 
+def sig_handler(_sig, _frame):
+    exit()
+
+for sig in signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGHUP:
+    signal.signal(sig, sig_handler)
+    
 while True:
     for e in pg.event.get():
         if e.type == pg.QUIT:
@@ -655,18 +698,33 @@ while True:
                 os.kill(pid, signal.SIGTERM)
             exit()
         elif e.type == pg.KEYDOWN:
-            if e.key in key_map:
+            if e.key in key_ignore:
+                pass
+            elif e.key in key_map:
                 mapped_key = key_map[e.key]
-                if term.app_cursor_keys:
+                mod = (1 + (1 if e.mod & pg.KMOD_SHIFT else 0) +
+                           (2 if e.mod & pg.KMOD_LALT else 0) +
+                           (4 if e.mod & pg.KMOD_CTRL else 0))
+                if mod > 1:
+                    if mapped_key[0] == '[':
+                        param = mapped_key[1:-1]
+                        if not param:
+                            param = '1'
+                        mapped_key = '[' + param + ';' + str(mod) + mapped_key[-1]
+                    else:
+                        mapped_key = mapped_key[:-1] + str(mod) + mapped_key[-1]
+                elif term.app_cursor_keys:
                     if mapped_key[0] == '[' and mapped_key[1].isalpha():
                         mapped_key = 'O' + mapped_key[1:]
                 os.write(fd, ('\x1b' + mapped_key).encode())
-            elif e.key in raw_key_map:
-                os.write(fd, raw_key_map[e.key].encode())
-            elif e.key in key_ignore:
-                pass
-            elif e.unicode:
-                os.write(fd, e.unicode.encode())
+            elif e.key in raw_key_map or e.unicode:
+                if e.key in raw_key_map and not (e.mod & pg.KMOD_CTRL):
+                    mapped_key = raw_key_map[e.key]
+                else:
+                    mapped_key = e.unicode
+                if e.mod & pg.KMOD_LALT:
+                    mapped_key = '\x1b' + mapped_key
+                os.write(fd, mapped_key.encode())
             else:
                 log_warn('key: ', e.key, e)
         elif e.type in event_ignore:
