@@ -6,8 +6,8 @@ import termios
 import signal
 import collections
 
-#COLS, ROWS = 80, 24
-COLS, ROWS = 120, 36
+COLS, ROWS = 80, 24
+#COLS, ROWS = 120, 36
 #COLS, ROWS = 160, 48
 CWIDTH, CHEIGHT = 8, 20
 CXSHIFT, CYSHIFT = -1, 2
@@ -164,6 +164,7 @@ class Terminal:
         self.framebuffer = self.framebuffer[:origin] + [[(self.attr, 0) for i in range(COLS)] for j in range(lines)] + self.framebuffer[origin:self.bottom-lines+1] + self.framebuffer[self.bottom+1:]
 
     def line_feed(self):
+        self.cancel_deferred_wrap()
         if self.y == self.bottom:
             self.scroll_up(self.top, 1)
         else:
@@ -196,6 +197,7 @@ class Terminal:
             self.x = 0
         elif cmd == 'M':
             log_esc('[ESC M = RI] reverse index')
+            self.cancel_deferred_wrap()
             if self.y > 0:
                 self.y -= 1
             else:
@@ -229,10 +231,17 @@ class Terminal:
             if (fwd and mode != 1) or (not fwd and mode != 0):
                 self.framebuffer[self.y][i] = (self.attr, 0)
 
+    def cancel_deferred_wrap(self):
+        if self.deferred_wrap:
+            log_debug('deferred wrap cancelled')
+            self.deferred_wrap = False
+
     def proc_csi(self, cmd, args):
         log_debug(f'csi: {cmd} {args}')
         if cmd and cmd[0] in '<=>%':
             cmd = cmd[1:]
+        if cmd in '@ABCDGHJKLMPSTXbd':
+            self.cancel_deferred_wrap()
         if cmd == '@':
             log_esc('[CSI @ = ICH] insert blank characters')
             nchars = min(max(args[0], 1), COLS-self.x)
@@ -262,7 +271,7 @@ class Terminal:
             newy, newx, *_ = args + [0]
             self.x = min(max(newx-1, 0), COLS-1)
             if self.origin_mode:
-                self.y = min(max(newy-1, 0) + self.top, self.bottom-1)
+                self.y = min(max(newy-1, 0) + self.top, self.bottom)
             else:
                 self.y = min(max(newy-1, 0), ROWS-1)
         elif cmd == 'J':
@@ -568,9 +577,6 @@ class Terminal:
                 log_warn(f'invalid utf8 input: byte {byte}')
 
     def put_char(self, char):
-        dirty_check = None
-        if self.deferred_wrap:
-            dirty_check = hash(str((self.x, self.y, self.framebuffer)))
         if not self.escape and char != 0x1b:
             self.last_char = ''
         if self.escape:
@@ -607,16 +613,18 @@ class Terminal:
         elif char == 0x07:  # bell
             pass
         elif char == 0x08:  # backspace
+            self.cancel_deferred_wrap()
             if self.x > 0:
                 self.x -= 1
         elif char == 0x09:  # tab
             self.x = min(((self.x // 8) + 1) * 8, COLS-1)
         elif char == 0x0a:  # line feed
             self.line_feed()
-            self.x = 0
         elif char == 0x0c:  # form feed
+            self.cancel_deferred_wrap()
             self.y = 0
         elif char == 0x0d:  # carriage return
+            self.cancel_deferred_wrap()
             self.x = 0
         elif char == 0x1b:  # escape
             self.escape = True
@@ -624,10 +632,6 @@ class Terminal:
         else:
             self.last_char = char
             self.put_raw_char(char)
-        if dirty_check is not None and self.deferred_wrap:
-            if dirty_check != hash(str((self.x, self.y, self.framebuffer))):
-                log_debug('deferred wrap deactivated')
-                self.deferred_wrap = False
 
     def line_drawing_map(self, char):
         ld_map = ' ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·'
@@ -643,9 +647,9 @@ class Terminal:
         if 0 <= self.x < COLS and 0 <= self.y < ROWS:
             if self.deferred_wrap:
                 log_debug('deferred wrap triggered')
+                self.deferred_wrap = False
                 self.line_feed()
                 self.x = 0
-                self.deferred_wrap = False
             self.framebuffer[self.y][self.x] = (self.attr, char)
             self.x += 1
             if self.x >= COLS and self.wrap:
