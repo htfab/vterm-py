@@ -44,7 +44,7 @@ else:
     shell_side = (pid == 0)
 
 if shell_side:
-    os.environ['LC_ALL'] = 'C'
+    #os.environ['LC_ALL'] = 'C'
     os.execv('/bin/bash', ['/bin/bash'])
     exit()
 
@@ -101,6 +101,8 @@ def set_key_repeat(value):
 class Terminal:
 
     def __init__(self):
+        self.utf8_rem = 0
+        self.utf8_buf = b''
         self.escape = False
         self.esc_buf = ''
         self.last_char = ''
@@ -487,6 +489,25 @@ class Terminal:
             if self.invert:
                 self.attr = (self.attr & 0x0f) << 4 | (self.attr & 0xf0) >> 4
 
+    def put_byte(self, byte):
+        if self.utf8_rem > 0:
+            if byte & 0xc0 == 0x80:
+                self.utf8_buf += bytes((byte,))
+                self.utf8_rem -= 1
+                if self.utf8_rem == 0:
+                    self.put_char(ord(self.utf8_buf.decode()))
+            else:
+                log_warn(f'invalid utf8 input: rem {self.utf8_rem} buf {self.utf8_buf} byte {byte}')
+                self.utf8_rem = 0
+        else:
+            if byte & 0x80 == 0:
+                self.put_char(byte)
+            elif byte & 0xc0 == 0xc0:
+                self.utf8_buf = bytes((byte,))
+                self.utf8_rem = len(bin(byte)[3:].split('0')[0])
+            else:
+                log_warn(f'invalid utf8 input: byte {byte}')
+
     def put_char(self, char):
         if not self.escape and char != 0x1b:
             self.last_char = ''
@@ -659,7 +680,7 @@ while True:
             rd = os.read(fd, 1024)
             log_info('incoming: ', rd)
             for c in rd:
-                term.put_char(c)
+                term.put_byte(c)
     except BlockingIOError:
         pass
     except OSError:
