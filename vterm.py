@@ -112,9 +112,10 @@ class Terminal:
         set_key_repeat(True)
         self.framebuffer = [[(7, 0) for i in range(COLS)] for j in range(ROWS)]
         self.x, self.y = 0, 0
+        self.deferred_wrap = False
         self.top, self.bottom = 0, ROWS-1
         self.saved_x, self.saved_y = 0, 0
-        self.eat_newline = False
+        self.saved_deferred_wrap = False
         self.color = 0x07
         self.bold = False
         self.invert = False
@@ -134,13 +135,11 @@ class Terminal:
         lines = min(lines, self.bottom-origin+1)
         self.framebuffer = self.framebuffer[:origin] + [[(self.attr, 0) for i in range(COLS)] for j in range(lines)] + self.framebuffer[origin:self.bottom-lines+1] + self.framebuffer[self.bottom+1:]
 
-    def line_feed(self, wrap):
-        if not self.eat_newline:
-            if self.y == self.bottom:
-                self.scroll_up(self.top, 1)
-            else:
-                self.y += 1
-        self.eat_newline = wrap
+    def line_feed(self):
+        if self.y == self.bottom:
+            self.scroll_up(self.top, 1)
+        else:
+            self.y += 1
 
     def proc_esc(self, cmd):
         log_debug('escape: ', cmd)
@@ -153,15 +152,17 @@ class Terminal:
         elif cmd == '7':
             log_esc('[ESC 7 = DECSC] save cursor position')
             self.saved_x, self.saved_y = self.x, self.y
+            self.saved_deferred_wrap = self.deferred_wrap
         elif cmd == '8':
             log_esc('[ESC 8 = DECRC] restore cursor position')
             self.x, self.y = self.saved_x, self.saved_y
+            self.deferred_wrap = self.saved_deferred_wrap
         elif cmd == 'D':
             log_esc('[ESC D = IND] index')
-            self.line_feed(False)
+            self.line_feed()
         elif cmd == 'E':
             log_esc('[ESC E = NEL] next line')
-            self.line_feed(False)
+            self.line_feed()
             self.x = 0
         elif cmd == 'M':
             log_esc('[ESC M = RI] reverse index')
@@ -335,6 +336,8 @@ class Terminal:
         elif mode == 5:
             log_sub('[DECSET 5 = DECSCNM] reverse video')
             self.reverse_video = value
+        elif mode == 6:
+            log_sub('[DECSET 6 = DECOM] origin mode - unimplemented')
         elif mode == 7:
             log_sub('[DECSET 7 = DECAWM] auto-wrap mode - unimplemented')
         elif mode == 8:
@@ -488,6 +491,8 @@ class Terminal:
         if not self.escape and char != 0x1b:
             self.last_char = ''
         if self.escape:
+            if self.deferred_wrap:
+                dirty_check = hash(str((self.x, self.y, self.framebuffer)))
             if char in (0x9c, 0x5c, 0x07):
                 self.escape = False
             elif self.esc_buf:
@@ -518,6 +523,10 @@ class Terminal:
             else:
                 self.proc_esc(chr(char))
                 self.escape = False
+            if self.deferred_wrap:
+                if dirty_check != hash(str((self.x, self.y, self.framebuffer))):
+                    log_debug('deferred wrap deactivated')
+                    self.deferred_wrap = False
         elif char == 0x07:  # bell
             pass
         elif char == 0x08:  # backspace
@@ -526,7 +535,7 @@ class Terminal:
         elif char == 0x09:  # tab
             pass
         elif char == 0x0a:  # line feed
-            self.line_feed(False)
+            self.line_feed()
             self.x = 0
         elif char == 0x0c:  # form feed
             self.y = 0
@@ -551,11 +560,17 @@ class Terminal:
         if self.line_drawing:
             char = self.line_drawing_map(char)
         if 0 <= self.x < COLS and 0 <= self.y < ROWS:
+            if self.deferred_wrap:
+                log_debug('deferred wrap triggered')
+                self.line_feed()
+                self.x = 0
+                self.deferred_wrap = False
             self.framebuffer[self.y][self.x] = (self.attr, char)
             self.x += 1
             if self.x >= COLS:
-                self.line_feed(True)
-                self.x = 0
+                log_debug('deferred wrap activated')
+                self.deferred_wrap = True
+                self.x -= 1
 
     def show(self):
         dm.fill((0, 0, 0))
