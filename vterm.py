@@ -1,7 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.13
 
 import sys
 import os
+import termios
 import signal
 import collections
 
@@ -11,8 +12,8 @@ COLS, ROWS = 80, 24
 CWIDTH, CHEIGHT = 8, 20
 CXSHIFT, CYSHIFT = -1, 2
 HMARGIN, VMARGIN = 3, 0
-BIDIR = True
-#BIDIR = False
+#BIDIR = True
+BIDIR = False
 
 verbose = '-v' in sys.argv
 quiet = '-q' in sys.argv
@@ -57,16 +58,26 @@ if shell_side:
     os.environ['TERM'] = 'xterm-256color'
     os.environ['COLUMNS'] = str(COLS)
     os.environ['LINES'] = str(ROWS)
+
+    if sys.version_info >= (3, 11):
+        termios.tcsetwinsize(0, (ROWS, COLS))
+    else:
+        log_warn('termios.tcsetwinsize not available in Python <3.11')
+
+    if sys.version_info >= (3, 13):
+        attr = termios.tcgetattr(0)
+        attr[0] |= termios.IUTF8
+        termios.tcsetattr(0, termios.TCSANOW, attr)
+    else:
+        log_warn('termios.IUTF8 not available in Python <3.13')
+
     os.execv('/bin/bash', ['/bin/bash'])
     exit()
 
-os.set_blocking(fd, False)
-open('/proc/self/comm', 'w').write('vterm')
 
 os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = '1'
-import sys
-import signal
 import pygame as pg
+
 
 def rel_path(path):
     script_dir = os.path.dirname(os.path.realpath(__file__))
@@ -89,6 +100,10 @@ def log_esc(s):
 
 def log_sub(s):
     log_debug('    ' + s)
+
+
+os.set_blocking(fd, False)
+open('/proc/self/comm', 'w').write('vterm')
 
 
 pg.init()
