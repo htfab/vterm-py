@@ -6,14 +6,14 @@ import termios
 import signal
 import collections
 
-COLS, ROWS = 80, 24
-#COLS, ROWS = 120, 36
+#COLS, ROWS = 80, 24
+COLS, ROWS = 120, 36
 #COLS, ROWS = 160, 48
 CWIDTH, CHEIGHT = 8, 20
 CXSHIFT, CYSHIFT = -1, 2
 HMARGIN, VMARGIN = 3, 0
-#BIDIR = True
-BIDIR = False
+BIDIR = True
+#BIDIR = False
 
 verbose = '-v' in sys.argv
 quiet = '-q' in sys.argv
@@ -370,6 +370,8 @@ class Terminal:
         log_esc('sm: {mode} {value}')
         if mode == 4:
             log_sub('[SM 4 = IRM] insert mode - unimplemented')
+        elif mode == 20:
+            log_sub('[SM 20 = LNM] automatic newline - unimplemented')
         else:
             log_warn(f'unknown sm: {mode} {value}')
 
@@ -381,6 +383,7 @@ class Terminal:
             self.app_cursor_keys = value
         elif mode == 3:
             log_sub('[DECSET 3 = DECCOLM] 132 column mode' + impl)
+            self.reset()
         elif mode == 4:
             log_sub('[DECSET 4 = DECSCLM] smooth scroll' + impl)
         elif mode == 5:
@@ -402,6 +405,10 @@ class Terminal:
         elif mode == 25:
             log_sub('[DECSET 25 = DECTCEM] show/hide cursor')
             self.cursor = value
+        elif mode == 40:
+            log_sub('[DECSET 40] allow 80 => 132 mode' + impl)
+        elif mode == 45:
+            log_sub('[XTREVWRAP 45] reverse-wraparound mode' + impl)
         elif mode == 69:
             log_sub('[DECSET 69 = DECLRMM] left and right margin mode' + impl)
         elif mode == 1000:
