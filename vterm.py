@@ -3,6 +3,7 @@
 import sys
 import os
 import signal
+import collections
 
 COLS, ROWS = 80, 24
 #COLS, ROWS = 120, 36
@@ -53,7 +54,7 @@ else:
 
 if shell_side:
     #os.environ['LC_ALL'] = 'C'
-    os.environ['TERM'] = 'xterm'
+    os.environ['TERM'] = 'xterm-256color'
     os.environ['COLUMNS'] = str(COLS)
     os.environ['LINES'] = str(ROWS)
     os.execv('/bin/bash', ['/bin/bash'])
@@ -141,7 +142,7 @@ class Terminal:
         log_info("scroll_up: ", origin, lines)
         lines = min(lines, self.bottom-origin+1)
         self.framebuffer = self.framebuffer[:origin] + self.framebuffer[origin+lines:self.bottom+1] + [[(self.attr, 0) for i in range(COLS)] for j in range(lines)] + self.framebuffer[self.bottom+1:]
-        
+
     def scroll_down(self, origin, lines):
         log_info("scroll_down: ", origin, lines)
         lines = min(lines, self.bottom-origin+1)
@@ -291,10 +292,10 @@ class Terminal:
             if BIDIR:
                 os.write(fd, '\x1b[?6c'.encode())
             else:
-                log_info('DA suppressed in unidirectional mode')            
+                log_info('DA suppressed in unidirectional mode')
         elif cmd == 'd':
             log_esc('[CSI d = VPA] set row number')
-            self.y = min(max(args[0]-1, 0), ROWS-1) 
+            self.y = min(max(args[0]-1, 0), ROWS-1)
         elif cmd == 'm':
             log_esc('[CSI m = SGR] select graphic rendition')
             self.proc_sgr(args)
@@ -689,7 +690,9 @@ def sig_handler(_sig, _frame):
 
 for sig in signal.SIGINT, signal.SIGTERM, signal.SIGQUIT, signal.SIGHUP:
     signal.signal(sig, sig_handler)
-    
+
+event_queue = collections.deque()
+
 while True:
     for e in pg.event.get():
         if e.type == pg.QUIT:
@@ -697,7 +700,12 @@ while True:
             if not gui_only:
                 os.kill(pid, signal.SIGTERM)
             exit()
-        elif e.type == pg.KEYDOWN:
+        else:
+            event_queue.append(e)
+
+    if event_queue:
+        e = event_queue.popleft()
+        if e.type == pg.KEYDOWN:
             if e.key in key_ignore:
                 pass
             elif e.key in key_map:
@@ -732,13 +740,12 @@ while True:
         else:
             en = pg.event.event_name(e.type)
             log_info('event: ', en, e.dict)
-        
+
     try:
-        while True:
-            rd = os.read(fd, 1024)
-            log_info('incoming: ', rd)
-            for c in rd:
-                term.put_byte(c)
+        rd = os.read(fd, 1048576)
+        log_info('incoming: ', rd)
+        for c in rd:
+            term.put_byte(c)
     except BlockingIOError:
         pass
     except OSError:
