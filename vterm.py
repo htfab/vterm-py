@@ -54,7 +54,6 @@ else:
     shell_side = (pid == 0)
 
 if shell_side:
-    #os.environ['LC_ALL'] = 'C'
     os.environ['TERM'] = 'xterm-256color'
     os.environ['COLUMNS'] = str(COLS)
     os.environ['LINES'] = str(ROWS)
@@ -129,9 +128,9 @@ class Terminal:
         self.escape = False
         self.esc_buf = ''
         self.last_char = ''
-        self.reset()
         self.palette = [(0, 0, 0), (170, 0, 0), (0, 170, 0), (170, 170, 0), (0, 0, 170), (170, 0, 170), (0, 170, 170), (170, 170, 170),
                         (85, 85, 85), (255, 85, 85), (85, 255, 85), (255, 255, 85), (85, 85, 255), (255, 85, 255), (85, 255, 255), (255, 255, 255)]
+        self.reset()
 
     def reset(self):
         set_key_repeat(True)
@@ -145,13 +144,21 @@ class Terminal:
         self.saved_line_drawing = False
         self.color = 0x07
         self.bold = False
-        self.invert = False
+        self.faint = False
+        self.inverse = False
+        self.hidden = False
         self.attr = 0x07
+        self.saved_attr = 0x07
         self.cursor = True
         self.wrap = True
         self.reverse_video = False
         self.app_cursor_keys = False
         self.origin_mode = False
+        self.saved_origin_mode = False
+        self.reset_tabs()
+
+    def reset_tabs(self):
+        self.tabs = [i % 8 == 0 for i in range(COLS)]
 
     def scroll_up(self, origin, lines):
         log_info("scroll_up: ", origin, lines)
@@ -170,24 +177,52 @@ class Terminal:
         else:
             self.y += 1
 
+    def reverse_line_feed(self):
+        log_debug('reverse line feed:', self.top, self.bottom, self.y)
+        self.cancel_deferred_wrap()
+        if self.y == self.top:
+            self.scroll_down(self.top, 1)
+        else:
+            self.y -= 1
+
+    def forward_tab(self, count):
+        self.cancel_deferred_wrap()
+        while count > 0 and self.x < COLS-1:
+            self.x += 1
+            if self.tabs[self.x]:
+                count -= 1
+
+    def backward_tab(self, count):
+        self.cancel_deferred_wrap()
+        while count > 0 and self.x > 0:
+            self.x -= 1
+            if self.tabs[self.x]:
+                count -= 1
+
     def proc_esc(self, cmd):
         log_debug('escape: ', cmd)
         if cmd.startswith('('):
-            log_esc('[ESC (] set character set')
+            log_esc('[ESC (] designate G0 character set')
             if cmd[1:] == '0':
                 self.line_drawing = True
             else:
                 self.line_drawing = False
+        elif cmd.startswith(')'):
+            log_esc('[ESC )] designate G1 character set - unimplemented')
         elif cmd == '7':
             log_esc('[ESC 7 = DECSC] save cursor position')
             self.saved_x, self.saved_y = self.x, self.y
             self.saved_deferred_wrap = self.deferred_wrap
             self.saved_line_drawing = self.line_drawing
+            self.saved_origin_mode = self.origin_mode
+            self.saved_attr = self.attr
         elif cmd == '8':
             log_esc('[ESC 8 = DECRC] restore cursor position')
             self.x, self.y = self.saved_x, self.saved_y
             self.deferred_wrap = self.saved_deferred_wrap
             self.line_drawing = self.saved_line_drawing
+            self.origin_mode = self.saved_origin_mode
+            self.attr = self.saved_attr
         elif cmd == 'D':
             log_esc('[ESC D = IND] index')
             self.line_feed()
@@ -195,13 +230,12 @@ class Terminal:
             log_esc('[ESC E = NEL] next line')
             self.line_feed()
             self.x = 0
+        elif cmd == 'H':
+            log_esc('[ESC H = HTS] tab set')
+            self.tabs[self.x] = True
         elif cmd == 'M':
             log_esc('[ESC M = RI] reverse index')
-            self.cancel_deferred_wrap()
-            if self.y > 0:
-                self.y -= 1
-            else:
-                self.scroll_down(self.top, 1)
+            self.reverse_line_feed()
         elif cmd == 'c':
             log_esc('[ESC c = RIS] full reset')
             self.reset()
@@ -231,6 +265,14 @@ class Terminal:
             if (fwd and mode != 1) or (not fwd and mode != 0):
                 self.framebuffer[self.y][i] = (self.attr, 0)
 
+    def set_cursor_pos(self, *args):
+        newy, newx, *_ = list(args) + [0, 0]
+        self.x = min(max(newx-1, 0), COLS-1)
+        if self.origin_mode:
+            self.y = min(max(newy-1, 0) + self.top, self.bottom)
+        else:
+            self.y = min(max(newy-1, 0), ROWS-1)
+
     def cancel_deferred_wrap(self):
         if self.deferred_wrap:
             log_debug('deferred wrap cancelled')
@@ -250,10 +292,10 @@ class Terminal:
             self.framebuffer[self.y] = line
         elif cmd == 'A':
             log_esc('[CSI A = CUU] move cursor up')
-            self.y = max(self.y - max(args[0], 1), 0)
+            self.y = max(self.y - max(args[0], 1), self.top if self.origin_mode else 0)
         elif cmd == 'B':
             log_esc('[CSI B = CUD] move cursor down')
-            self.y = min(self.y + max(args[0], 1), ROWS-1)
+            self.y = min(self.y + max(args[0], 1), self.bottom if self.origin_mode else ROWS-1)
         elif cmd == 'C':
             log_esc('[CSI C = CUF] move cursor forward')
             self.x = min(self.x + max(args[0], 1), COLS-1)
@@ -263,17 +305,12 @@ class Terminal:
         elif cmd == 'G':
             log_esc('[CSI G = CHA] set column number')
             self.x = min(max(args[0]-1, 0), COLS-1)
-        elif cmd == 'H' or cmd == 'f':
-            if cmd == 'H':
-                log_esc('[CSI H = CUP] set cursor position')
-            else:
-                log_esc('[CSI f = HVP] horizontal vertical position')
-            newy, newx, *_ = args + [0]
-            self.x = min(max(newx-1, 0), COLS-1)
-            if self.origin_mode:
-                self.y = min(max(newy-1, 0) + self.top, self.bottom)
-            else:
-                self.y = min(max(newy-1, 0), ROWS-1)
+        elif cmd == 'H':
+            log_esc('[CSI H = CUP] set cursor position')
+            self.set_cursor_pos(*args)
+        elif cmd == 'I':
+            log_esc('[CSI I = CHT] cursor forward tabulation')
+            self.forward_tab(max(args[0], 1))
         elif cmd == 'J':
             log_esc('[CSI J = ED] clear screen')
             self.clear_screen(args[0])
@@ -306,6 +343,12 @@ class Terminal:
             line = self.framebuffer[self.y]
             line = line[:self.x] + [(self.attr, 0) for i in range(nchars)] + line[self.x+nchars:COLS]
             self.framebuffer[self.y] = line
+        elif cmd == '?W' and args[0] == 5:
+            log_esc('[CSI ? W = DECST8C] reset tab stops')
+            self.reset_tabs()
+        elif cmd == 'Z':
+            log_esc('[CSI Z = CBT] cursor backward tabulation')
+            self.backward_tab(max(args[0], 1))
         elif cmd == 'b':
             log_esc('[CSI b = REP] repeat last character')
             if self.last_char:
@@ -320,6 +363,15 @@ class Terminal:
         elif cmd == 'd':
             log_esc('[CSI d = VPA] set row number')
             self.y = min(max(args[0]-1, 0), ROWS-1)
+        elif cmd == 'f':
+            log_esc('[CSI f = HVP] horizontal vertical position')
+            self.set_cursor_pos(*args)
+        elif cmd == 'g':
+            log_esc('[CSI g = TBC] tab clear')
+            if args[0] == 0:
+                self.tabs[self.x] = False
+            elif args[0] == 3:
+                self.tabs = [False] * COLS
         elif cmd == 'm':
             log_esc('[CSI m = SGR] select graphic rendition')
             self.proc_sgr(args)
@@ -392,7 +444,8 @@ class Terminal:
             self.app_cursor_keys = value
         elif mode == 3:
             log_sub('[DECSET 3 = DECCOLM] 132 column mode' + impl)
-            self.reset()
+            self.clear_screen(2)
+            self.set_cursor_pos()
         elif mode == 4:
             log_sub('[DECSET 4 = DECSCLM] smooth scroll' + impl)
         elif mode == 5:
@@ -401,6 +454,7 @@ class Terminal:
         elif mode == 6:
             log_sub('[DECSET 6 = DECOM] origin mode')
             self.origin_mode = value
+            self.set_cursor_pos()
         elif mode == 7:
             log_sub('[DECSET 7 = DECAWM] auto-wrap mode')
             self.wrap = value
@@ -494,32 +548,45 @@ class Terminal:
                 log_sub('[SGR 0] regular')
                 self.color = 0x07
                 self.bold = False
-                self.invert = False
+                self.inverse = False
             elif sv == 1:
                 log_sub('[SGR 1] bold')
                 self.bold = True
-            elif sv in (2, 22, 23): # faint; not bold; not bold, not italic
-                if sv == 2:
-                    log_sub('[SGR 2] faint - implemented as not bold')
-                elif sv == 22:
-                    log_sub('[SGR 22] not bold')
-                elif sv == 23:
-                    log_sub('[SGR 23] not bold, not italic - implemented as not bold')
+                self.faint = False
+            elif sv == 2:
+                log_sub('[SGR 2] faint')
                 self.bold = False
+                self.faint = True
             elif sv == 4:
                 log_sub('[SGR 4] underline - unimplemented')
-            elif sv == 24:
-                log_sub('[SGR 24] no underline - unimplemented')
-            elif sv == 9:
-                log_sub('[SGR 9] crossed out - unimplemented')
-            elif sv == 29:
-                log_sub('[SGR 29] not crossed out - unimplemented')
+            elif sv == 5:
+                log_sub('[SGR 5] blinking - unimplemented')
             elif sv == 7:
                 log_sub('[SGR 7] inverted')
-                self.invert = True
+                self.inverse = True
+            elif sv == 8:
+                log_sub('[SGR 8] hidden')
+                self.hidden = True
+            elif sv == 9:
+                log_sub('[SGR 9] crossed out - unimplemented')
+            elif sv == 22:
+                log_sub('[SGR 22] not bold, not faint')
+                self.bold = False
+                self.faint = False
+            elif sv == 23:
+                log_sub('[SGR 23] not italic')
+            elif sv == 24:
+                log_sub('[SGR 24] no underline - unimplemented')
+            elif sv == 25:
+                log_sub('[SGR 25] not blinking - unimplemented')
             elif sv == 27:
                 log_sub('[SGR 27] not inverted')
-                self.invert = False
+                self.inverse = False
+            elif sv == 28:
+                log_sub('[SGR 28] visible')
+                self.hidden = False
+            elif sv == 29:
+                log_sub('[SGR 29] not crossed out - unimplemented')
             elif 30 <= sv <= 37:
                 log_sub(f'[SGR {sv}] foreground color')
                 self.color &= 0xf0
@@ -550,12 +617,17 @@ class Terminal:
                 self.color &= 0x0f
                 self.color |= (sv-100) << 4 | 0x80
             else:
-                log_warn(f'unknown sgr: {args}')
+                log_warn(f'unknown sgr: {sv}')
             self.attr = self.color
             if self.bold:
                 self.attr |= 0x08
-            if self.invert:
+            if self.faint:
+                self.attr &= ~0x08
+            if self.inverse:
                 self.attr = (self.attr & 0x0f) << 4 | (self.attr & 0xf0) >> 4
+            if self.hidden:
+                self.attr = (self.attr & 0xf0) | (self.attr & 0xf0) >> 4
+            
 
     def put_byte(self, byte):
         if self.utf8_rem > 0:
@@ -617,7 +689,7 @@ class Terminal:
             if self.x > 0:
                 self.x -= 1
         elif char == 0x09:  # tab
-            self.x = min(((self.x // 8) + 1) * 8, COLS-1)
+            self.forward_tab(1)
         elif char == 0x0a:  # line feed
             self.line_feed()
         elif char == 0x0b:  # vertical tab
@@ -628,16 +700,22 @@ class Terminal:
         elif char == 0x0d:  # carriage return
             self.cancel_deferred_wrap()
             self.x = 0
+        elif char == 0x0e:  # shift in
+            log_warn('SI unimplemented')
+        elif char == 0x0f:  # shift out
+            log_warn('SO unimplemented')
         elif char == 0x1b:  # escape
             self.escape = True
             self.esc_buf = ''
+        elif char < 0x20:
+            log_warn('unknown nonprinting char {char}')
         else:
             self.last_char = char
             self.put_raw_char(char)
 
     def line_drawing_map(self, char):
         ld_map = ' ◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·'
-        if 0x5f <= char <= 0x7ee:
+        if 0x5f <= char <= 0x7e:
             return ord(ld_map[char-0x5f])
         else:
             return char
