@@ -13,7 +13,6 @@ CWIDTH, CHEIGHT = 8, 20
 CXSHIFT, CYSHIFT = -1, 2
 HMARGIN, VMARGIN = 3, 0
 BIDIR = True
-#BIDIR = False
 
 verbose = '-v' in sys.argv
 quiet = '-q' in sys.argv
@@ -55,13 +54,13 @@ else:
 
 if shell_side:
     os.environ['TERM'] = 'xterm-256color'
-    os.environ['COLUMNS'] = str(COLS)
-    os.environ['LINES'] = str(ROWS)
 
     if sys.version_info >= (3, 11):
         termios.tcsetwinsize(0, (ROWS, COLS))
     else:
         log_warn('termios.tcsetwinsize not available in Python <3.11')
+        os.environ['COLUMNS'] = str(COLS)
+        os.environ['LINES'] = str(ROWS)
 
     if sys.version_info >= (3, 13):
         attr = termios.tcgetattr(0)
