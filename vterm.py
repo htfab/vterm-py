@@ -521,12 +521,12 @@ class Terminal:
         lstep, hstep, full = 11, 21, 31
         lr, lg, lb = r >= lstep, g >= lstep, b >= lstep
         hr, hg, hb = r > hstep, g > hstep, b > hstep
-        lrs = full-r if hr else (r-lstep if lr else lstep-r)
-        lgs = full-g if hg else (g-lstep if lg else lstep-g)
-        lbs = full-b if hb else (b-lstep if lb else lstep-b)
-        hrs = r-hstep if hr else (hstep-r if lr else r)
-        hgs = g-hstep if hg else (hstep-g if lg else g)
-        hbs = b-hstep if hb else (hstep-b if lb else b)
+        lrs = r-hstep if hr else (hstep-r if lr else r)
+        lgs = g-hstep if hg else (hstep-g if lg else g)
+        lbs = b-hstep if hb else (hstep-b if lb else b)
+        hrs = full-r if hr else (r-lstep if lr else lstep-r)
+        hgs = full-g if hg else (g-lstep if lg else lstep-g)
+        hbs = full-b if hb else (b-lstep if lb else lstep-b)
         pint = hrs+hgs+hbs < lrs+lgs+lbs
         pr, pg, pb = (hr, hg, hb) if pint else (lr, lg, lb)
         return 8*pint+4*pb+2*pg+pr
