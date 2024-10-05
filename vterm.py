@@ -145,6 +145,8 @@ class Terminal:
         self.color = 0x07
         self.bold = False
         self.faint = False
+        self.underline = False
+        self.blink = False
         self.inverse = False
         self.hidden = False
         self.attr = 0x07
@@ -255,15 +257,17 @@ class Terminal:
     def clear_screen(self, mode):
         for j in range(ROWS):
             for i in range(COLS):
-                fwd = (j, i) >= (self.y, self.x)
-                if (fwd and mode != 1) or (not fwd and mode != 0):
-                    self.framebuffer[j][i] = (self.attr, 0)
+                if (mode == 0 and (j, i) >= (self.y, self.x) or
+                    mode == 1 and (j, i) <= (self.y, self.x) or
+                    mode == 2):
+                        self.framebuffer[j][i] = (self.attr, 0)
 
     def clear_line(self, mode):
         for i in range(COLS):
-            fwd = i >= self.x
-            if (fwd and mode != 1) or (not fwd and mode != 0):
-                self.framebuffer[self.y][i] = (self.attr, 0)
+            if (mode == 0 and i >= self.x or
+                mode == 1 and i <= self.x or 
+                mode == 2):
+                    self.framebuffer[self.y][i] = (self.attr, 0)
 
     def set_cursor_pos(self, *args):
         newy, newx, *_ = list(args) + [0, 0]
@@ -280,8 +284,8 @@ class Terminal:
 
     def proc_csi(self, cmd, args):
         log_debug(f'csi: {cmd} {args}')
-        if cmd and cmd[0] in '<=>%':
-            cmd = cmd[1:]
+        #if cmd and cmd[0] in '<=>%':
+        #    cmd = cmd[1:]
         if cmd in '@ABCDGHJKLMPSTXbdf':
             self.cancel_deferred_wrap()
         if cmd == '@':
@@ -355,11 +359,21 @@ class Terminal:
                 for i in range(max(args[0], 1)):
                     self.put_raw_char(self.last_char)
         elif cmd == 'c':
-            log_esc('[CSI c = DA] device attributes')
+            log_esc('[CSI c = DA1] primary device attributes')
             if BIDIR:
-                os.write(fd, '\x1b[?6c'.encode())
+                msg = '\x1b[?6c'
+                log_info(f'sending: {msg}')
+                os.write(fd, msg.encode())
             else:
-                log_info('DA suppressed in unidirectional mode')
+                log_info('DA1 suppressed in unidirectional mode')
+        elif cmd == '>c':
+            log_esc('[CSI > c = DA2] secondary device attributes')
+            if BIDIR:
+                msg = '\x1b[>6;0;0c'
+                log_info(f'sending: {msg}')
+                os.write(fd, msg.encode())
+            else:
+                log_info('DA2 suppressed in unidirectional mode')
         elif cmd == 'd':
             log_esc('[CSI d = VPA] set row number')
             self.y = min(max(args[0]-1, 0), ROWS-1)
@@ -378,20 +392,25 @@ class Terminal:
         elif cmd == 'n':
             log_esc('[CSI n = DSR] device status report')
             if BIDIR:
+                msg = None
                 if args[0] == 5:
-                    os.write(fd, '\x1b[0n'.encode())
+                    msg = '\x1b[0n'
                 elif args[0] == 6:
                     xpos, ypos = self.x, self.y
                     if self.origin_mode:
                         ypos -= self.top
-                    os.write(fd, f'\x1b[{ypos+1};{xpos+1}R'.encode())
+                    msg = f'\x1b[{ypos+1};{xpos+1}R'
                 else:
                     log_warn('unknown DSR type')
+                if msg is not None:
+                    log_info(f'sending: {msg}')
+                    os.write(fd, msg.encode())
             else:
                 log_info('DSR suppressed in unidirectional mode')
         elif cmd == 'q':
             log_esc('[CSI q = DECLL] set num/caps/scroll leds - unimplemented')
-            pass
+        elif cmd == '>q':
+            log_esc('[CSI > q = XTVERSION] report xterm version - unimplemented')
         elif cmd == 'r':
             log_esc('[CSI r = DECSTBM] set scrollable region')
             top, bottom, *_ = args + [ROWS]
@@ -486,6 +505,8 @@ class Terminal:
             log_sub('[DECSET 1005] utf-8 mouse mode' + impl)
         elif mode == 1006:
             log_sub('[DECSET 1006] sgr mouse mode' + impl)
+        elif mode == 1015:
+            log_sub('[DECSET 1015] urxvt mouse mode' + impl)
         elif mode == 1049:
             log_sub('[DECSET 1049] alternative screen buffer - fallback implementation')
             self.reset()
@@ -548,7 +569,11 @@ class Terminal:
                 log_sub('[SGR 0] regular')
                 self.color = 0x07
                 self.bold = False
+                self.faint = False
+                self.underline = False
+                self.blink = False
                 self.inverse = False
+                self.hidden = False
             elif sv == 1:
                 log_sub('[SGR 1] bold')
                 self.bold = True
@@ -557,10 +582,14 @@ class Terminal:
                 log_sub('[SGR 2] faint')
                 self.bold = False
                 self.faint = True
+            elif sv == 3:
+                log_sub('[SGR 3] italic - unimplemented')
             elif sv == 4:
-                log_sub('[SGR 4] underline - unimplemented')
+                log_sub('[SGR 4] underline')
+                self.underline = True
             elif sv == 5:
-                log_sub('[SGR 5] blinking - unimplemented')
+                log_sub('[SGR 5] blinking')
+                self.blink = True
             elif sv == 7:
                 log_sub('[SGR 7] inverted')
                 self.inverse = True
@@ -576,9 +605,11 @@ class Terminal:
             elif sv == 23:
                 log_sub('[SGR 23] not italic')
             elif sv == 24:
-                log_sub('[SGR 24] no underline - unimplemented')
+                log_sub('[SGR 24] no underline')
+                self.underline = False
             elif sv == 25:
-                log_sub('[SGR 25] not blinking - unimplemented')
+                log_sub('[SGR 25] not blinking')
+                self.blink = False
             elif sv == 27:
                 log_sub('[SGR 27] not inverted')
                 self.inverse = False
@@ -586,7 +617,7 @@ class Terminal:
                 log_sub('[SGR 28] visible')
                 self.hidden = False
             elif sv == 29:
-                log_sub('[SGR 29] not crossed out - unimplemented')
+                log_sub('[SGR 29] not crossed out')
             elif 30 <= sv <= 37:
                 log_sub(f'[SGR {sv}] foreground color')
                 self.color &= 0xf0
@@ -619,12 +650,16 @@ class Terminal:
             else:
                 log_warn(f'unknown sgr: {sv}')
             self.attr = self.color
-            if self.bold:
-                self.attr |= 0x08
-            if self.faint:
-                self.attr &= ~0x08
+            if self.underline:
+                self.attr = (self.attr & 0xf8) | 0x06
             if self.inverse:
                 self.attr = (self.attr & 0x0f) << 4 | (self.attr & 0xf0) >> 4
+            if self.bold:
+                self.attr |= 0x08
+            if self.faint and not self.underline:
+                self.attr = (self.attr & 0xf0) | 0x08
+            if self.blink:
+                self.attr |= 0x80
             if self.hidden:
                 self.attr = (self.attr & 0xf0) | (self.attr & 0xf0) >> 4
             
@@ -701,9 +736,9 @@ class Terminal:
             self.cancel_deferred_wrap()
             self.x = 0
         elif char == 0x0e:  # shift in
-            log_warn('SI unimplemented')
+            log_info('SI unimplemented')
         elif char == 0x0f:  # shift out
-            log_warn('SO unimplemented')
+            log_info('SO unimplemented')
         elif char == 0x1b:  # escape
             self.escape = True
             self.esc_buf = ''
@@ -745,7 +780,7 @@ class Terminal:
                 bg = (attr & 0xf0) >> 4
                 fg = attr & 0x0f
                 if self.reverse_video:
-                    bg, fg = fg, bg
+                    bg, fg = bg & 0x8 | fg & 0x7, fg & 0x8 | bg & 0x7
                 if self.cursor and i == self.x and j == self.y:
                     bg, fg = fg, bg
                 #if fg == bg:
@@ -815,30 +850,33 @@ while True:
             if e.key in key_ignore:
                 pass
             elif e.key in key_map:
-                mapped_key = key_map[e.key]
+                msg = key_map[e.key]
                 mod = (1 + (1 if e.mod & pg.KMOD_SHIFT else 0) +
                            (2 if e.mod & pg.KMOD_LALT else 0) +
                            (4 if e.mod & pg.KMOD_CTRL else 0))
                 if mod > 1:
-                    if mapped_key[0] == '[':
-                        param = mapped_key[1:-1]
+                    if msg[0] == '[':
+                        param = msg[1:-1]
                         if not param:
                             param = '1'
-                        mapped_key = '[' + param + ';' + str(mod) + mapped_key[-1]
+                        msg = '[' + param + ';' + str(mod) + msg[-1]
                     else:
-                        mapped_key = mapped_key[:-1] + str(mod) + mapped_key[-1]
+                        msg = msg[:-1] + str(mod) + msg[-1]
                 elif term.app_cursor_keys:
-                    if mapped_key[0] == '[' and mapped_key[1].isalpha():
-                        mapped_key = 'O' + mapped_key[1:]
-                os.write(fd, ('\x1b' + mapped_key).encode())
+                    if msg[0] == '[' and msg[1].isalpha():
+                        msg = 'O' + msg[1:]
+                msg = '\x1b' + msg
+                log_info(f'sending: {msg}')
+                os.write(fd, msg.encode())
             elif e.key in raw_key_map or e.unicode:
                 if e.key in raw_key_map and not (e.mod & pg.KMOD_CTRL):
-                    mapped_key = raw_key_map[e.key]
+                    msg = raw_key_map[e.key]
                 else:
-                    mapped_key = e.unicode
+                    msg = e.unicode
                 if e.mod & pg.KMOD_LALT:
-                    mapped_key = '\x1b' + mapped_key
-                os.write(fd, mapped_key.encode())
+                    msg = '\x1b' + msg
+                log_info(f'sending: {msg}')
+                os.write(fd, msg.encode())
             else:
                 log_warn('key: ', e.key, e)
         elif e.type in event_ignore:
