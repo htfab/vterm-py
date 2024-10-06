@@ -1,4 +1,4 @@
-#!/usr/bin/env python3.13
+#!/usr/bin/env python
 
 import sys
 import os
@@ -6,11 +6,11 @@ import termios
 import signal
 import collections
 
-COLS, ROWS = 80, 24
-#COLS, ROWS = 120, 36
+#COLS, ROWS = 80, 24
+COLS, ROWS = 120, 36
 #COLS, ROWS = 160, 48
-CWIDTH, CHEIGHT = 8, 20
-CXSHIFT, CYSHIFT = -1, 2
+CWIDTH, CHEIGHT = 8, 16
+CXSHIFT, CYSHIFT = 0, 0
 HMARGIN, VMARGIN = 3, 0
 BIDIR = True
 
@@ -75,6 +75,7 @@ if shell_side:
 
 os.environ['PYGAME_HIDE_SUPPORT_PROMPT'] = '1'
 import pygame as pg
+import pygame.freetype
 
 
 def rel_path(path):
@@ -110,7 +111,7 @@ pg.display.set_icon(pg.image.load(rel_path('vterm.png')))
 dm = pg.display.set_mode((COLS*CWIDTH+2*HMARGIN, ROWS*CHEIGHT+2*VMARGIN))
 dm.fill((0, 0, 0))
 clk = pg.time.Clock()
-font = pg.font.SysFont("Hack", 14)
+font = pg.freetype.Font(rel_path("ter-u16v.bdf"))
 
 def set_key_repeat(value):
     if value:
@@ -283,8 +284,6 @@ class Terminal:
 
     def proc_csi(self, cmd, args):
         log_debug(f'csi: {cmd} {args}')
-        #if cmd and cmd[0] in '<=>%':
-        #    cmd = cmd[1:]
         if cmd in '@ABCDGHJKLMPSTXbdf':
             self.cancel_deferred_wrap()
         if cmd == '@':
@@ -388,6 +387,8 @@ class Terminal:
         elif cmd == 'm':
             log_esc('[CSI m = SGR] select graphic rendition')
             self.proc_sgr(args)
+        elif cmd == '>m':
+            log_esc('[CSI > m = XTMODKEYS] key modifier options - unimplemented')
         elif cmd == 'n':
             log_esc('[CSI n = DSR] device status report')
             if BIDIR:
@@ -442,6 +443,8 @@ class Terminal:
         elif cmd == '!p':
             log_esc('[CSI ! p = DECSTR] soft reset')
             self.reset()
+        elif cmd == '%m':
+            log_esc('[CSI % m] vim test sequence - ignored')
         else:
             log_warn(f'unknown csi: {cmd} {args}')
 
@@ -562,8 +565,8 @@ class Terminal:
             return default
 
     def proc_sgr(self, args):
-        ai = iter(args)
-        for sv in ai:
+        iter_args = iter(args)
+        for sv in iter_args:
             if sv == 0:
                 log_sub('[SGR 0] regular')
                 self.color = 0x07
@@ -623,7 +626,7 @@ class Terminal:
                 self.color |= (sv-30)
             elif sv == 38:
                 log_sub('[SGR 38] custom foreground color')
-                self.color = (self.color & 0xf0) | Terminal.parse_color(ai, self.color & 0x0f)
+                self.color = (self.color & 0xf0) | Terminal.parse_color(iter_args, self.color & 0x0f)
             elif sv == 39:
                 log_sub('[SGR 39] default foreground color')
                 self.color &= 0xf0
@@ -634,7 +637,7 @@ class Terminal:
                 self.color |= (sv-40) << 4
             elif sv == 48:
                 log_sub('[SGR 48] custom background color')
-                self.color = (self.color & 0x0f) | Terminal.parse_color(ai, (self.color & 0xf0) >> 4) << 4
+                self.color = (self.color & 0x0f) | Terminal.parse_color(iter_args, (self.color & 0xf0) >> 4) << 4
             elif sv == 49:
                 log_sub('[SGR 49] default background color')
                 self.color &= 0x0f
@@ -782,11 +785,9 @@ class Terminal:
                     bg, fg = bg & 0x8 | fg & 0x7, fg & 0x8 | bg & 0x7
                 if self.cursor and i == self.x and j == self.y:
                     bg, fg = fg, bg
-                #if fg == bg:
-                #    fg = bg ^ 0x08
                 pg.draw.rect(dm, self.palette[bg], pg.Rect(i * CWIDTH + HMARGIN, j * CHEIGHT + VMARGIN, CWIDTH, CHEIGHT))
                 if cval not in (0x00, 0xad):
-                    surf = font.render(chr(cval), True, self.palette[fg])
+                    surf = font.render(chr(cval), self.palette[fg])[0]
                     dm.blit(surf, (i * CWIDTH + CXSHIFT + HMARGIN, j * CHEIGHT + CYSHIFT + VMARGIN))
         pg.display.flip()
 
