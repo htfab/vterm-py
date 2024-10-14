@@ -7,7 +7,8 @@ import signal
 import collections
 
 #COLS, ROWS = 80, 24
-COLS, ROWS = 120, 36
+COLS, ROWS = 100, 37
+#COLS, ROWS = 120, 36
 #COLS, ROWS = 160, 48
 CWIDTH, CHEIGHT = 8, 16
 CXSHIFT, CYSHIFT = 0, 0
@@ -158,6 +159,8 @@ class Terminal:
         self.origin_mode = False
         self.saved_origin_mode = False
         self.reset_tabs()
+        self.dirty = True
+        self.snapshot = 0
 
     def reset_tabs(self):
         self.tabs = [i % 8 == 0 for i in range(COLS)]
@@ -547,6 +550,7 @@ class Terminal:
                     color -= 16
                     r, g, b = color//36, (color%36)//6, color%6
                     cmap = [0, 11, 16, 21, 26, 31]
+                    #print(r, g, b)
                     return Terminal.proj_color(cmap[r], cmap[g], cmap[b])
                 elif color < 236:
                     return 0
@@ -775,21 +779,30 @@ class Terminal:
                 self.x -= 1
 
     def show(self):
-        dm.fill((0, 0, 0))
-        for j in range(ROWS):
-            for i in range(COLS):
-                attr, cval = self.framebuffer[j][i]
-                bg = (attr & 0xf0) >> 4
-                fg = attr & 0x0f
-                if self.reverse_video:
-                    bg, fg = bg & 0x8 | fg & 0x7, fg & 0x8 | bg & 0x7
-                if self.cursor and i == self.x and j == self.y:
-                    bg, fg = fg, bg
-                pg.draw.rect(dm, self.palette[bg], pg.Rect(i * CWIDTH + HMARGIN, j * CHEIGHT + VMARGIN, CWIDTH, CHEIGHT))
-                if cval not in (0x00, 0xad):
-                    surf = font.render(chr(cval), self.palette[fg])[0]
-                    dm.blit(surf, (i * CWIDTH + CXSHIFT + HMARGIN, j * CHEIGHT + CYSHIFT + VMARGIN))
-        pg.display.flip()
+        if term.dirty:
+            dm.fill((0, 0, 0))
+            for j in range(ROWS):
+                for i in range(COLS):
+                    attr, cval = self.framebuffer[j][i]
+                    bg = (attr & 0xf0) >> 4
+                    fg = attr & 0x0f
+                    if self.reverse_video:
+                        bg, fg = bg & 0x8 | fg & 0x7, fg & 0x8 | bg & 0x7
+                    if self.cursor and i == self.x and j == self.y:
+                        bg, fg = fg, bg
+                    pg.draw.rect(dm, self.palette[bg], pg.Rect(i * CWIDTH + HMARGIN, j * CHEIGHT + VMARGIN, CWIDTH, CHEIGHT))
+                    if cval not in (0x00, 0xad):
+                        surf = font.render(chr(cval), self.palette[fg])[0]
+                        dm.blit(surf, (i * CWIDTH + CXSHIFT + HMARGIN, j * CHEIGHT + CYSHIFT + VMARGIN))
+            pg.display.flip()
+            term.dirty = False
+
+    def update_snapshot(self):
+        fb_tuple = tuple(tuple(line) for line in self.framebuffer)
+        snapshot = hash((fb_tuple, self.x, self.y, self.reverse_video, self.cursor))
+        if snapshot != self.snapshot:
+            self.dirty = True
+            self.snapshot = snapshot
 
 
 term = Terminal()
@@ -890,6 +903,8 @@ while True:
         log_info('incoming: ', rd)
         for c in rd:
             term.put_byte(c)
+        if rd:
+            term.update_snapshot()
     except BlockingIOError:
         pass
     except OSError:
