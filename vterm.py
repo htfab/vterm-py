@@ -837,7 +837,7 @@ key_ignore = {pg.K_LSHIFT, pg.K_RSHIFT, pg.K_LCTRL, pg.K_RCTRL, pg.K_LALT, pg.K_
 
 event_ignore = {pg.MOUSEMOTION, pg.WINDOWSHOWN, pg.WINDOWCLOSE, pg.WINDOWHIDDEN, pg.WINDOWFOCUSGAINED, pg.WINDOWFOCUSLOST,
                 pg.WINDOWTAKEFOCUS, pg.WINDOWEXPOSED, pg.WINDOWMOVED, pg.WINDOWENTER, pg.WINDOWLEAVE, pg.ACTIVEEVENT,
-                pg.VIDEOEXPOSE, pg.AUDIODEVICEADDED}
+                pg.AUDIODEVICEADDED}
 
 def sig_handler(_sig, _frame):
     exit()
@@ -892,6 +892,8 @@ while True:
                 os.write(fd, msg.encode())
             else:
                 log_warn('key: ', e.key, e)
+        elif e.type == pg.VIDEOEXPOSE:
+            term.dirty = True
         elif e.type in event_ignore:
             pass
         else:
