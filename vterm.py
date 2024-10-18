@@ -339,10 +339,10 @@ class Terminal:
 
     def send_msg(self, msg):
         if BIDIR:
-            log_info(f'sending: {msg}')
+            log_info(f'sending: {repr(msg)}')
             os.write(fd, msg.encode())
         else:
-            log_info(f'suppressed message in unidirectional mode: {msg}')
+            log_info(f'suppressed message in unidirectional mode: {repr(msg)}')
 
     def proc_csi(self, cmd, args):
         log_debug(f'csi: {cmd} {args}')
