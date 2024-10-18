@@ -136,13 +136,12 @@ class Terminal:
         self.escape = False
         self.esc_buf = ''
         self.last_char = ''
-        self.palette = [(0, 0, 0), (170, 0, 0), (0, 170, 0), (170, 170, 0), (0, 0, 170), (170, 0, 170), (0, 170, 170), (170, 170, 170),
-                        (85, 85, 85), (255, 85, 85), (85, 255, 85), (255, 255, 85), (85, 85, 255), (255, 85, 255), (85, 255, 255), (255, 255, 255)]
+        self.palette = [0, 32, 8, 40, 2, 34, 10, 42, 21, 53, 29, 61, 23, 55, 31, 63]
         self.reset()
 
     def reset(self):
         set_key_repeat(True)
-        self.framebuffer = [[(7, 0) for i in range(COLS)] for j in range(ROWS)]
+        self.framebuffer = [[(42, 0) for i in range(COLS)] for j in range(ROWS)]
         self.x, self.y = 0, 0
         self.deferred_wrap = False
         self.line_drawing = False
@@ -150,15 +149,15 @@ class Terminal:
         self.saved_x, self.saved_y = 0, 0
         self.saved_deferred_wrap = False
         self.saved_line_drawing = False
-        self.color = 0x07
+        self.color = 42
         self.bold = False
         self.faint = False
         self.underline = False
         self.blink = False
         self.inverse = False
         self.hidden = False
-        self.attr = 0x07
-        self.saved_attr = 0x07
+        self.attr = 42
+        self.saved_attr = 42
         self.cursor = True
         self.wrap = True
         self.reverse_video = False
@@ -253,7 +252,7 @@ class Terminal:
             self.reset()
         elif cmd == '#8':
             log_esc('[ESC # 8 = DECALN] screen alignment test')
-            self.framebuffer = [[(0x07, ord('E'))] * COLS for _ in range(ROWS)]
+            self.framebuffer = [[(42, ord('E'))] * COLS for _ in range(ROWS)]
             self.x, self.y = 0, 0
         elif cmd.startswith('P'):
             log_esc('[ESC P = DCS] device control string - unimplemented')
@@ -530,21 +529,6 @@ class Terminal:
             log_warn(f'unknown decset: {mode} {value}')
 
     @staticmethod
-    def proj_color(r, g, b):
-        lstep, hstep, full = 11, 21, 31
-        lr, lg, lb = r >= lstep, g >= lstep, b >= lstep
-        hr, hg, hb = r > hstep, g > hstep, b > hstep
-        lrs = r-hstep if hr else (hstep-r if lr else r)
-        lgs = g-hstep if hg else (hstep-g if lg else g)
-        lbs = b-hstep if hb else (hstep-b if lb else b)
-        hrs = full-r if hr else (r-lstep if lr else lstep-r)
-        hgs = full-g if hg else (g-lstep if lg else lstep-g)
-        hbs = full-b if hb else (b-lstep if lb else lstep-b)
-        pint = hrs+hgs+hbs < lrs+lgs+lbs
-        pr, pg, pb = (hr, hg, hb) if pint else (lr, lg, lb)
-        return 8*pint+4*pb+2*pg+pr
-
-    @staticmethod
     def parse_color(args_iter, default):
         ai = args_iter
         try:
@@ -556,20 +540,19 @@ class Terminal:
                 elif color < 232:
                     color -= 16
                     r, g, b = color//36, (color%36)//6, color%6
-                    cmap = [0, 11, 16, 21, 26, 31]
-                    #print(r, g, b)
-                    return Terminal.proj_color(cmap[r], cmap[g], cmap[b])
+                    cmap = [0, 1, 2, 2, 3, 3]
+                    return 16*cmap[r] + 4*cmap[g] + cmap[b]
                 elif color < 236:
                     return 0
                 elif color < 244:
-                    return 8
+                    return 21
                 elif color < 253:
-                    return 7
+                    return 42
                 else:
-                    return 15
+                    return 63
             elif mode == 2:  # 24-bit color
                 r, g, b = next(ai), next(ai), next(ai)
-                return Terminal.proj_color(r//8, g//8, b//8)
+                return 16*(r//64) + 4*(g//64) + (b//64)
             else:
                 return default
         except StopIteration:
@@ -580,7 +563,7 @@ class Terminal:
         for sv in iter_args:
             if sv == 0:
                 log_sub('[SGR 0] regular')
-                self.color = 0x07
+                self.color = 42
                 self.bold = False
                 self.faint = False
                 self.underline = False
@@ -633,48 +616,53 @@ class Terminal:
                 log_sub('[SGR 29] not crossed out')
             elif 30 <= sv <= 37:
                 log_sub(f'[SGR {sv}] foreground color')
-                self.color &= 0xf0
-                self.color |= (sv-30)
+                self.color &= 0xfc0
+                self.color |= self.palette[sv-30]
             elif sv == 38:
                 log_sub('[SGR 38] custom foreground color')
-                self.color = (self.color & 0xf0) | Terminal.parse_color(iter_args, self.color & 0x0f)
+                self.color = (self.color & 0xfc0) | Terminal.parse_color(iter_args, self.color & 0x03f)
             elif sv == 39:
                 log_sub('[SGR 39] default foreground color')
-                self.color &= 0xf0
-                self.color |= 0x07
+                self.color &= 0xfc0
+                self.color |= 42
             elif 40 <= sv <= 47:
                 log_sub(f'[SGR {sv}] background color')
-                self.color &= 0x0f
-                self.color |= (sv-40) << 4
+                self.color &= 0x03f
+                self.color |= self.palette[sv-40] << 6
             elif sv == 48:
                 log_sub('[SGR 48] custom background color')
-                self.color = (self.color & 0x0f) | Terminal.parse_color(iter_args, (self.color & 0xf0) >> 4) << 4
+                self.color = (self.color & 0x03f) | Terminal.parse_color(iter_args, (self.color & 0xfc0) >> 6) << 6
             elif sv == 49:
                 log_sub('[SGR 49] default background color')
-                self.color &= 0x0f
+                self.color &= 0x03f
             elif 90 <= sv <= 97:
                 log_sub(f'[SGR {sv}] foreground color, bright')
-                self.color &= 0xf0
-                self.color |= (sv-90) | 0x08
+                self.color &= 0xfc0
+                self.color |= self.palette[(sv-90)+8]
             elif 100 <= sv <= 107:
                 log_sub(f'[SGR {sv}] background color, bright')
-                self.color &= 0x0f
-                self.color |= (sv-100) << 4 | 0x80
+                self.color &= 0x03f
+                self.color |= self.palette[(sv-100)+8] << 6
             else:
                 log_warn(f'unknown sgr: {sv}')
             self.attr = self.color
             if self.underline:
-                self.attr = (self.attr & 0xf8) | 0x06
+                intense = (self.attr & 3 == 3) or ((self.attr >> 2) & 3 == 3) or ((self.attr >> 4) & 3 == 3)
+                self.attr = (self.attr & 0xfc0) | (self.palette[14] if intense else self.palette[6])
             if self.inverse:
-                self.attr = (self.attr & 0x0f) << 4 | (self.attr & 0xf0) >> 4
+                self.attr = (self.attr & 0x03f) << 6 | (self.attr & 0xfc0) >> 6
             if self.bold:
-                self.attr |= 0x08
+                intense = (self.attr & 3 == 3) or ((self.attr >> 2) & 3 == 3) or ((self.attr >> 4) & 3 == 3)
+                if not intense:
+                    self.attr += 21
             if self.faint and not self.underline:
-                self.attr = (self.attr & 0xf0) | 0x08
+                self.attr = (self.attr & 0xfc0) | self.palette[8]
             if self.blink:
-                self.attr |= 0x80
+                intense = ((self.attr >> 6) & 3 == 3) or ((self.attr >> 8) & 3 == 3) or ((self.attr >> 10) & 3 == 3)
+                if not intense:
+                    self.attr += 21 << 6
             if self.hidden:
-                self.attr = (self.attr & 0xf0) | (self.attr & 0xf0) >> 4
+                self.attr = (self.attr & 0xfc0) | (self.attr & 0xfc0) >> 6
             
 
     def put_byte(self, byte):
@@ -791,15 +779,17 @@ class Terminal:
             for j in range(ROWS):
                 for i in range(COLS):
                     attr, cval = self.framebuffer[j][i]
-                    bg = (attr & 0xf0) >> 4
-                    fg = attr & 0x0f
+                    bg = (attr & 0xfc0) >> 6
+                    fg = attr & 0x03f
                     if self.reverse_video:
-                        bg, fg = bg & 0x8 | fg & 0x7, fg & 0x8 | bg & 0x7
+                        bg, fg = bg & 0x15 | fg & 0x2a, fg & 0x15 | bg & 0x2a
                     if self.cursor and i == self.x and j == self.y:
                         bg, fg = fg, bg
-                    pg.draw.rect(dm, self.palette[bg], pg.Rect(i * CWIDTH + HMARGIN, j * CHEIGHT + VMARGIN, CWIDTH, CHEIGHT))
+                    bg_rgb = (((bg >> 4) & 3) * 85, ((bg >> 2) & 3) * 85, (bg & 3) * 85)
+                    fg_rgb = (((fg >> 4) & 3) * 85, ((fg >> 2) & 3) * 85, (fg & 3) * 85)
+                    pg.draw.rect(dm, bg_rgb, pg.Rect(i * CWIDTH + HMARGIN, j * CHEIGHT + VMARGIN, CWIDTH, CHEIGHT))
                     if cval not in (0x00, 0xad):
-                        surf = font.render(chr(cval), self.palette[fg])[0]
+                        surf = font.render(chr(cval), fg_rgb)[0]
                         dm.blit(surf, (i * CWIDTH + CXSHIFT + HMARGIN, j * CHEIGHT + CYSHIFT + VMARGIN))
             pg.display.flip()
             term.dirty = False
