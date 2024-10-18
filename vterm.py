@@ -337,6 +337,13 @@ class Terminal:
             log_debug('deferred wrap cancelled')
             self.deferred_wrap = False
 
+    def send_msg(self, msg):
+        if BIDIR:
+            log_info(f'sending: {msg}')
+            os.write(fd, msg.encode())
+        else:
+            log_info(f'suppressed message in unidirectional mode: {msg}')
+
     def proc_csi(self, cmd, args):
         log_debug(f'csi: {cmd} {args}')
         if cmd in '@ABCDGHJKLMPSTXbdf':
@@ -413,20 +420,10 @@ class Terminal:
                     self.put_raw_char(self.last_char)
         elif cmd == 'c':
             log_esc('[CSI c = DA1] primary device attributes')
-            if BIDIR:
-                msg = '\x1b[?6c'
-                log_info(f'sending: {msg}')
-                os.write(fd, msg.encode())
-            else:
-                log_info('DA1 suppressed in unidirectional mode')
+            self.send_msg('\x1b[?6c')
         elif cmd == '>c':
             log_esc('[CSI > c = DA2] secondary device attributes')
-            if BIDIR:
-                msg = '\x1b[>6;0;0c'
-                log_info(f'sending: {msg}')
-                os.write(fd, msg.encode())
-            else:
-                log_info('DA2 suppressed in unidirectional mode')
+            self.send_msg('\x1b[>6;0;0c')
         elif cmd == 'd':
             log_esc('[CSI d = VPA] set row number')
             self.y = min(max(args[0]-1, 0), ROWS-1)
@@ -446,22 +443,18 @@ class Terminal:
             log_esc('[CSI > m = XTMODKEYS] key modifier options - unimplemented')
         elif cmd == 'n':
             log_esc('[CSI n = DSR] device status report')
-            if BIDIR:
-                msg = None
-                if args[0] == 5:
-                    msg = '\x1b[0n'
-                elif args[0] == 6:
-                    xpos, ypos = self.x, self.y
-                    if self.origin_mode:
-                        ypos -= self.top
-                    msg = f'\x1b[{ypos+1};{xpos+1}R'
-                else:
-                    log_warn('unknown DSR type')
-                if msg is not None:
-                    log_info(f'sending: {msg}')
-                    os.write(fd, msg.encode())
+            msg = None
+            if args[0] == 5:
+                msg = '\x1b[0n'
+            elif args[0] == 6:
+                xpos, ypos = self.x, self.y
+                if self.origin_mode:
+                    ypos -= self.top
+                msg = f'\x1b[{ypos+1};{xpos+1}R'
             else:
-                log_info('DSR suppressed in unidirectional mode')
+                log_warn('unknown DSR type')
+            if msg is not None:
+                self.send_msg(msg)
         elif cmd == 'q':
             log_esc('[CSI q = DECLL] set num/caps/scroll leds - unimplemented')
         elif cmd == '>q':
@@ -713,6 +706,24 @@ class Terminal:
                 log_warn(f'unknown sgr: {sv}')
             self.update_attr()
 
+    def proc_dcs(self, dcs):
+        log_info(f'unknown dcs: {dcs}')
+
+    def proc_osc(self, osc):
+        if osc == '10;?':
+            self.dump_color(osc, self.color & 0x03f)
+        elif osc == '11;?':
+            self.dump_color(osc, (self.color & 0xfc0) >> 6)
+        else:
+            log_info(f'unknown osc: {osc}')
+
+    def dump_color(self, osc, color):
+        r, g, b = ('05af'[i] for i in ((color >> 4) & 3, (color >> 2) & 3, color & 3))
+        self.send_msg(f'\x1b]{osc};rgb:{r}{r}{r}{r}/{g}{g}{g}{g}/{b}{b}{b}{b}\x1b\\')
+
+    def proc_apc(self, apc):
+        log_info(f'unknown apc: {apc}')
+
     def put_byte(self, byte):
         if self.utf8_rem > 0:
             if byte & 0xc0 == 0x80:
@@ -735,9 +746,18 @@ class Terminal:
     def put_char(self, char):
         if not self.escape and char != 0x1b:
             self.last_char = ''
-        if self.escape and char >= 0x20:
-            if char in (0x9c, 0x5c, 0x07):
-                self.escape = False
+        if self.escape and (char >= 0x20 or char == 0x1b):
+            if char in (0x1b, 0x9c, 0x5c, 0x07):
+                self.escape = char == 0x1b
+                if self.esc_buf:
+                    fc = ord(self.esc_buf[0])
+                    if fc == 0x50:
+                        self.proc_dcs(self.esc_buf[1:])
+                    elif fc == 0x5d:
+                        self.proc_osc(self.esc_buf[1:])
+                    elif fc in (0x58, 0x5e, 0x5f):
+                        self.proc_apc(self.esc_buf)
+                self.esc_buf = ''
             elif self.esc_buf:
                 self.esc_buf += chr(char)
                 fc = ord(self.esc_buf[0])
