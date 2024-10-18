@@ -10,6 +10,7 @@ import collections
 #COLS, ROWS = 100, 37
 COLS, ROWS = 128, 48
 #COLS, ROWS = 160, 64
+SCROLLBACK = 100
 CWIDTH, CHEIGHT = 8, 16
 CXSHIFT, CYSHIFT = 0, 0
 HMARGIN, VMARGIN = 3, 0
@@ -142,13 +143,21 @@ class Terminal:
     def reset(self):
         set_key_repeat(True)
         self.framebuffer = [[(42, 0) for i in range(COLS)] for j in range(ROWS)]
+        self.scrollback = []
         self.x, self.y = 0, 0
         self.deferred_wrap = False
         self.line_drawing = False
         self.top, self.bottom = 0, ROWS-1
+        self.scrollback_pos = 0
         self.saved_x, self.saved_y = 0, 0
         self.saved_deferred_wrap = False
         self.saved_line_drawing = False
+        self.alt_screen = False
+        self.alt_x, self.alt_y = 0, 0
+        self.alt_deferred_wrap = False
+        self.alt_line_drawing = False
+        self.alt_framebuffer = None
+        self.alt_sgr = None
         self.color = 42
         self.bold = False
         self.faint = False
@@ -174,12 +183,18 @@ class Terminal:
     def scroll_up(self, origin, lines):
         log_info("scroll_up: ", origin, lines)
         lines = min(lines, self.bottom-origin+1)
+        if origin == 0 and not self.alt_screen:
+            self.scrollback = (self.scrollback + self.framebuffer[:lines])[-SCROLLBACK:]
         self.framebuffer = self.framebuffer[:origin] + self.framebuffer[origin+lines:self.bottom+1] + [[(self.attr, 0) for i in range(COLS)] for j in range(lines)] + self.framebuffer[self.bottom+1:]
 
     def scroll_down(self, origin, lines):
         log_info("scroll_down: ", origin, lines)
         lines = min(lines, self.bottom-origin+1)
         self.framebuffer = self.framebuffer[:origin] + [[(self.attr, 0) for i in range(COLS)] for j in range(lines)] + self.framebuffer[origin:self.bottom-lines+1] + self.framebuffer[self.bottom+1:]
+
+    def scrollback_page(self, lines):
+        if not self.alt_screen:
+            self.scrollback_pos = max(min(self.scrollback_pos + lines, len(self.scrollback)), 0)
 
     def line_feed(self):
         self.cancel_deferred_wrap()
@@ -195,6 +210,34 @@ class Terminal:
             self.scroll_down(self.top, 1)
         else:
             self.y -= 1
+
+    def use_alt_screen(self, value):
+        if value != self.alt_screen:
+            if value:
+                self.alt_screen = True
+                self.alt_x, self.alt_y = self.x, self.y
+                self.alt_deferred_wrap = self.deferred_wrap
+                self.alt_line_drawing = self.line_drawing
+                self.alt_framebuffer = self.framebuffer
+                self.alt_sgr = (self.color, self.bold, self.faint, self.underline,
+                                self.blink, self.inverse, self.hidden)
+                self.framebuffer = [[(42, 0) for i in range(COLS)] for j in range(ROWS)]
+                self.x, self.y = 0, 0
+                self.deferred_wrap = False
+                self.line_drawing = False
+                self.color = 42
+                self.bold, self.faint, self.underline, self.blink, self.inverse, self.hidden = [False] * 6
+                self.scrollback_pos = 0
+            else:
+                self.alt_screen = False
+                self.x, self.y = self.alt_x, self.alt_y
+                self.deferred_wrap = self.alt_deferred_wrap
+                self.line_drawing = self.alt_line_drawing
+                self.framebuffer = self.alt_framebuffer
+                self.color, self.bold, self.faint, self.underline, self.blink, self.inverse, self.hidden = self.alt_sgr
+                self.alt_framebuffer = None
+                self.alt_sgr = None
+            self.update_attr()
 
     def forward_tab(self, count):
         self.cancel_deferred_wrap()
@@ -519,8 +562,8 @@ class Terminal:
         elif mode == 1015:
             log_sub('[DECSET 1015] urxvt mouse mode' + impl)
         elif mode == 1049:
-            log_sub('[DECSET 1049] alternative screen buffer - fallback implementation')
-            self.reset()
+            log_sub('[DECSET 1049] alternative screen buffer')
+            self.use_alt_screen(value)
         elif mode == 2004:
             log_sub('[DECSET 2004] bracketed paste mode' + impl)
         elif mode == 7727:
@@ -557,6 +600,26 @@ class Terminal:
                 return default
         except StopIteration:
             return default
+
+    def update_attr(self):
+        self.attr = self.color
+        if self.underline:
+            intense = (self.attr & 3 == 3) or ((self.attr >> 2) & 3 == 3) or ((self.attr >> 4) & 3 == 3)
+            self.attr = (self.attr & 0xfc0) | (self.palette[14] if intense else self.palette[6])
+        if self.inverse:
+            self.attr = (self.attr & 0x03f) << 6 | (self.attr & 0xfc0) >> 6
+        if self.bold:
+            intense = (self.attr & 3 == 3) or ((self.attr >> 2) & 3 == 3) or ((self.attr >> 4) & 3 == 3)
+            if not intense:
+                self.attr += 21
+        if self.faint and not self.underline:
+            self.attr = (self.attr & 0xfc0) | self.palette[8]
+        if self.blink:
+            intense = ((self.attr >> 6) & 3 == 3) or ((self.attr >> 8) & 3 == 3) or ((self.attr >> 10) & 3 == 3)
+            if not intense:
+                self.attr += 21 << 6
+        if self.hidden:
+            self.attr = (self.attr & 0xfc0) | (self.attr & 0xfc0) >> 6
 
     def proc_sgr(self, args):
         iter_args = iter(args)
@@ -645,25 +708,7 @@ class Terminal:
                 self.color |= self.palette[(sv-100)+8] << 6
             else:
                 log_warn(f'unknown sgr: {sv}')
-            self.attr = self.color
-            if self.underline:
-                intense = (self.attr & 3 == 3) or ((self.attr >> 2) & 3 == 3) or ((self.attr >> 4) & 3 == 3)
-                self.attr = (self.attr & 0xfc0) | (self.palette[14] if intense else self.palette[6])
-            if self.inverse:
-                self.attr = (self.attr & 0x03f) << 6 | (self.attr & 0xfc0) >> 6
-            if self.bold:
-                intense = (self.attr & 3 == 3) or ((self.attr >> 2) & 3 == 3) or ((self.attr >> 4) & 3 == 3)
-                if not intense:
-                    self.attr += 21
-            if self.faint and not self.underline:
-                self.attr = (self.attr & 0xfc0) | self.palette[8]
-            if self.blink:
-                intense = ((self.attr >> 6) & 3 == 3) or ((self.attr >> 8) & 3 == 3) or ((self.attr >> 10) & 3 == 3)
-                if not intense:
-                    self.attr += 21 << 6
-            if self.hidden:
-                self.attr = (self.attr & 0xfc0) | (self.attr & 0xfc0) >> 6
-            
+            self.update_attr()
 
     def put_byte(self, byte):
         if self.utf8_rem > 0:
@@ -772,18 +817,21 @@ class Terminal:
                 log_debug('deferred wrap activated')
                 self.deferred_wrap = True
                 self.x -= 1
+            self.scrollback_pos = 0
 
     def show(self):
         if term.dirty:
             dm.fill((0, 0, 0))
             for j in range(ROWS):
+                jr = j - self.scrollback_pos
+                line = self.framebuffer[jr] if jr >= 0 else self.scrollback[jr]
                 for i in range(COLS):
-                    attr, cval = self.framebuffer[j][i]
+                    attr, cval = line[i]
                     bg = (attr & 0xfc0) >> 6
                     fg = attr & 0x03f
                     if self.reverse_video:
                         bg, fg = bg & 0x15 | fg & 0x2a, fg & 0x15 | bg & 0x2a
-                    if self.cursor and i == self.x and j == self.y:
+                    if self.cursor and i == self.x and jr == self.y:
                         bg, fg = fg, bg
                     bg_rgb = (((bg >> 4) & 3) * 85, ((bg >> 2) & 3) * 85, (bg & 3) * 85)
                     fg_rgb = (((fg >> 4) & 3) * 85, ((fg >> 2) & 3) * 85, (fg & 3) * 85)
@@ -796,7 +844,8 @@ class Terminal:
 
     def update_snapshot(self):
         fb_tuple = tuple(tuple(line) for line in self.framebuffer)
-        snapshot = hash((fb_tuple, self.x, self.y, self.reverse_video, self.cursor))
+        sb_tuple = tuple(tuple(line) for line in self.scrollback)
+        snapshot = hash((fb_tuple, sb_tuple, self.x, self.y, self.reverse_video, self.cursor, self.scrollback_pos))
         if snapshot != self.snapshot:
             self.dirty = True
             self.snapshot = snapshot
@@ -857,21 +906,27 @@ while True:
     if event_queue:
         e = event_queue.popleft()
         if e.type == pg.KEYDOWN:
-            if e.key in key_ignore:
+            mod = ((1 if e.mod & pg.KMOD_SHIFT else 0) +
+                   (2 if e.mod & pg.KMOD_LALT else 0) +
+                   (4 if e.mod & pg.KMOD_CTRL else 0))
+            if e.key == pg.K_PAGEUP and mod == 1:
+                term.scrollback_page(max(ROWS//2, 1))
+                term.dirty = True
+            elif e.key == pg.K_PAGEDOWN and mod == 1:
+                term.scrollback_page(-max(ROWS//2, 1))
+                term.dirty = True
+            elif e.key in key_ignore:
                 pass
             elif e.key in key_map:
                 msg = key_map[e.key]
-                mod = (1 + (1 if e.mod & pg.KMOD_SHIFT else 0) +
-                           (2 if e.mod & pg.KMOD_LALT else 0) +
-                           (4 if e.mod & pg.KMOD_CTRL else 0))
-                if mod > 1:
+                if mod > 0:
                     if msg[0] == '[':
                         param = msg[1:-1]
                         if not param:
                             param = '1'
-                        msg = '[' + param + ';' + str(mod) + msg[-1]
+                        msg = '[' + param + ';' + str(mod+1) + msg[-1]
                     else:
-                        msg = msg[:-1] + str(mod) + msg[-1]
+                        msg = msg[:-1] + str(mod+1) + msg[-1]
                 elif term.app_cursor_keys:
                     if msg[0] == '[' and msg[1].isalpha():
                         msg = 'O' + msg[1:]
@@ -879,11 +934,11 @@ while True:
                 log_info(f'sending: {msg}')
                 os.write(fd, msg.encode())
             elif e.key in raw_key_map or e.unicode:
-                if e.key in raw_key_map and not (e.mod & pg.KMOD_CTRL):
+                if e.key in raw_key_map and not (mod & 4):
                     msg = raw_key_map[e.key]
                 else:
                     msg = e.unicode
-                if e.mod & pg.KMOD_LALT:
+                if mod & 2:
                     msg = '\x1b' + msg
                 log_info(f'sending: {msg}')
                 os.write(fd, msg.encode())
