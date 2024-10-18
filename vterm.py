@@ -7,9 +7,9 @@ import signal
 import collections
 
 #COLS, ROWS = 80, 24
-COLS, ROWS = 100, 37
-#COLS, ROWS = 120, 36
-#COLS, ROWS = 160, 48
+#COLS, ROWS = 100, 37
+COLS, ROWS = 128, 48
+#COLS, ROWS = 160, 64
 CWIDTH, CHEIGHT = 8, 16
 CXSHIFT, CYSHIFT = 0, 0
 HMARGIN, VMARGIN = 3, 0
@@ -52,6 +52,13 @@ elif shell_only:
 else:
     pid, fd = os.forkpty()
     shell_side = (pid == 0)
+
+try:
+    import prctl
+    prctl.set_name('vterm')
+    prctl.set_proctitle('vterm')    
+except ModuleNotFoundError:
+    print("Module prctl not found, process name will stay 'python'", file=sys.stderr)
 
 if shell_side:
     os.environ['TERM'] = 'xterm-256color'
