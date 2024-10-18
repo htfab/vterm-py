@@ -194,7 +194,10 @@ class Terminal:
 
     def scrollback_page(self, lines):
         if not self.alt_screen:
-            self.scrollback_pos = max(min(self.scrollback_pos + lines, len(self.scrollback)), 0)
+            new_scrollback_pos = max(min(self.scrollback_pos + lines, len(self.scrollback)), 0)
+            if new_scrollback_pos != self.scrollback_pos:
+                self.scrollback_pos = new_scrollback_pos
+                self.dirty = True
 
     def line_feed(self):
         self.cancel_deferred_wrap()
@@ -911,10 +914,8 @@ while True:
                    (4 if e.mod & pg.KMOD_CTRL else 0))
             if e.key == pg.K_PAGEUP and mod == 1:
                 term.scrollback_page(max(ROWS//2, 1))
-                term.dirty = True
             elif e.key == pg.K_PAGEDOWN and mod == 1:
                 term.scrollback_page(-max(ROWS//2, 1))
-                term.dirty = True
             elif e.key in key_ignore:
                 pass
             elif e.key in key_map:
