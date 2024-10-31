@@ -6,10 +6,7 @@ import termios
 import signal
 import collections
 
-#COLS, ROWS = 80, 24
-#COLS, ROWS = 100, 37
 COLS, ROWS = 128, 48
-#COLS, ROWS = 160, 64
 SCROLLBACK = 100
 CWIDTH, CHEIGHT = 8, 16
 CXSHIFT, CYSHIFT = 0, 0
@@ -114,7 +111,8 @@ os.set_blocking(fd, False)
 open('/proc/self/comm', 'w').write('vterm')
 
 
-pg.init()
+pg.display.init()
+pg.freetype.init()
 pg.display.set_caption('VTerm')
 pg.display.set_icon(pg.image.load(rel_path('vterm.png')))
 dm = pg.display.set_mode((COLS*CWIDTH+2*HMARGIN, ROWS*CHEIGHT+2*VMARGIN))
