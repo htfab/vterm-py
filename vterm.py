@@ -64,7 +64,7 @@ if shell_side:
     if sys.version_info >= (3, 11):
         termios.tcsetwinsize(0, (ROWS, COLS))
     else:
-        log_warn('termios.tcsetwinsize not available in Python <3.11')
+        print('termios.tcsetwinsize not available in Python <3.11', file=sys.stderr)
         os.environ['COLUMNS'] = str(COLS)
         os.environ['LINES'] = str(ROWS)
 
@@ -73,7 +73,7 @@ if shell_side:
         attr[0] |= termios.IUTF8
         termios.tcsetattr(0, termios.TCSANOW, attr)
     else:
-        log_warn('termios.IUTF8 not available in Python <3.13')
+        print('termios.IUTF8 not available in Python <3.13', file=sys.stderr)
 
     os.execv('/bin/bash', ['/bin/bash'])
     exit()
