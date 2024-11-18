@@ -5,13 +5,15 @@ import os
 import termios
 import signal
 import collections
+import types
 
-COLS, ROWS = 128, 48
-SCROLLBACK = 100
-CWIDTH, CHEIGHT = 8, 16
-CXSHIFT, CYSHIFT = 0, 0
-HMARGIN, VMARGIN = 3, 0
-BIDIR = True
+cfg = types.SimpleNamespace()
+cfg.COLS, cfg.ROWS = 128, 48
+cfg.SCROLLBACK = 100
+cfg.CWIDTH, cfg.CHEIGHT = 8, 16
+cfg.CXSHIFT, cfg.CYSHIFT = 0, 0
+cfg.HMARGIN, cfg.VMARGIN = 3, 0
+cfg.BIDIR = True
 
 verbose = '-v' in sys.argv
 quiet = '-q' in sys.argv
@@ -62,11 +64,11 @@ if shell_side:
     os.environ['TERM'] = 'xterm-256color'
 
     if sys.version_info >= (3, 11):
-        termios.tcsetwinsize(0, (ROWS, COLS))
+        termios.tcsetwinsize(0, (cfg.ROWS, cfg.COLS))
     else:
         print('termios.tcsetwinsize not available in Python <3.11', file=sys.stderr)
-        os.environ['COLUMNS'] = str(COLS)
-        os.environ['LINES'] = str(ROWS)
+        os.environ['COLUMNS'] = str(cfg.COLS)
+        os.environ['LINES'] = str(cfg.ROWS)
 
     if sys.version_info >= (3, 13):
         attr = termios.tcgetattr(0)
@@ -115,7 +117,7 @@ pg.display.init()
 pg.freetype.init()
 pg.display.set_caption('VTerm')
 pg.display.set_icon(pg.image.load(rel_path('vterm.png')))
-dm = pg.display.set_mode((COLS*CWIDTH+2*HMARGIN, ROWS*CHEIGHT+2*VMARGIN))
+dm = pg.display.set_mode((cfg.COLS*cfg.CWIDTH+2*cfg.HMARGIN, cfg.ROWS*cfg.CHEIGHT+2*cfg.VMARGIN), pg.RESIZABLE)
 dm.fill((0, 0, 0))
 clk = pg.time.Clock()
 font = pg.freetype.Font(rel_path("ter-u16v.bdf"))
@@ -140,12 +142,12 @@ class Terminal:
 
     def reset(self):
         set_key_repeat(True)
-        self.framebuffer = [[(42, 0) for i in range(COLS)] for j in range(ROWS)]
+        self.framebuffer = [[(42, 0) for i in range(cfg.COLS)] for j in range(cfg.ROWS)]
         self.scrollback = []
         self.x, self.y = 0, 0
         self.deferred_wrap = False
         self.line_drawing = False
-        self.top, self.bottom = 0, ROWS-1
+        self.top, self.bottom = 0, cfg.ROWS-1
         self.scrollback_pos = 0
         self.saved_x, self.saved_y = 0, 0
         self.saved_deferred_wrap = False
@@ -176,19 +178,21 @@ class Terminal:
         self.snapshot = 0
 
     def reset_tabs(self):
-        self.tabs = [i % 8 == 0 for i in range(COLS)]
+        self.tabs = [i % 8 == 0 for i in range(cfg.COLS)]
 
     def scroll_up(self, origin, lines):
         log_info("scroll_up: ", origin, lines)
         lines = min(lines, self.bottom-origin+1)
         if origin == 0 and not self.alt_screen:
-            self.scrollback = (self.scrollback + self.framebuffer[:lines])[-SCROLLBACK:]
-        self.framebuffer = self.framebuffer[:origin] + self.framebuffer[origin+lines:self.bottom+1] + [[(self.attr, 0) for i in range(COLS)] for j in range(lines)] + self.framebuffer[self.bottom+1:]
+            self.scrollback = (self.scrollback + self.framebuffer[:lines])[-cfg.SCROLLBACK:]
+        self.framebuffer = (self.framebuffer[:origin] + self.framebuffer[origin+lines:self.bottom+1] +
+            [[(self.attr, 0) for i in range(cfg.COLS)] for j in range(lines)] + self.framebuffer[self.bottom+1:])
 
     def scroll_down(self, origin, lines):
         log_info("scroll_down: ", origin, lines)
         lines = min(lines, self.bottom-origin+1)
-        self.framebuffer = self.framebuffer[:origin] + [[(self.attr, 0) for i in range(COLS)] for j in range(lines)] + self.framebuffer[origin:self.bottom-lines+1] + self.framebuffer[self.bottom+1:]
+        self.framebuffer = (self.framebuffer[:origin] + [[(self.attr, 0) for i in range(cfg.COLS)] for j in range(lines)] +
+            self.framebuffer[origin:self.bottom-lines+1] + self.framebuffer[self.bottom+1:])
 
     def scrollback_page(self, lines):
         if not self.alt_screen:
@@ -222,7 +226,7 @@ class Terminal:
                 self.alt_framebuffer = self.framebuffer
                 self.alt_sgr = (self.color, self.bold, self.faint, self.underline,
                                 self.blink, self.inverse, self.hidden)
-                self.framebuffer = [[(42, 0) for i in range(COLS)] for j in range(ROWS)]
+                self.framebuffer = [[(42, 0) for i in range(cfg.COLS)] for j in range(cfg.ROWS)]
                 self.x, self.y = 0, 0
                 self.deferred_wrap = False
                 self.line_drawing = False
@@ -242,7 +246,7 @@ class Terminal:
 
     def forward_tab(self, count):
         self.cancel_deferred_wrap()
-        while count > 0 and self.x < COLS-1:
+        while count > 0 and self.x < cfg.COLS-1:
             self.x += 1
             if self.tabs[self.x]:
                 count -= 1
@@ -296,7 +300,7 @@ class Terminal:
             self.reset()
         elif cmd == '#8':
             log_esc('[ESC # 8 = DECALN] screen alignment test')
-            self.framebuffer = [[(42, ord('E'))] * COLS for _ in range(ROWS)]
+            self.framebuffer = [[(42, ord('E'))] * cfg.COLS for _ in range(cfg.ROWS)]
             self.x, self.y = 0, 0
         elif cmd.startswith('P'):
             log_esc('[ESC P = DCS] device control string - unimplemented')
@@ -308,15 +312,15 @@ class Terminal:
             log_warn(f'unknown escape: {cmd}')
 
     def clear_screen(self, mode):
-        for j in range(ROWS):
-            for i in range(COLS):
+        for j in range(cfg.ROWS):
+            for i in range(cfg.COLS):
                 if (mode == 0 and (j, i) >= (self.y, self.x) or
                     mode == 1 and (j, i) <= (self.y, self.x) or
                     mode == 2):
                         self.framebuffer[j][i] = (self.attr, 0)
 
     def clear_line(self, mode):
-        for i in range(COLS):
+        for i in range(cfg.COLS):
             if (mode == 0 and i >= self.x or
                 mode == 1 and i <= self.x or 
                 mode == 2):
@@ -324,11 +328,11 @@ class Terminal:
 
     def set_cursor_pos(self, *args):
         newy, newx, *_ = list(args) + [0, 0]
-        self.x = min(max(newx-1, 0), COLS-1)
+        self.x = min(max(newx-1, 0), cfg.COLS-1)
         if self.origin_mode:
             self.y = min(max(newy-1, 0) + self.top, self.bottom)
         else:
-            self.y = min(max(newy-1, 0), ROWS-1)
+            self.y = min(max(newy-1, 0), cfg.ROWS-1)
 
     def cancel_deferred_wrap(self):
         if self.deferred_wrap:
@@ -336,7 +340,7 @@ class Terminal:
             self.deferred_wrap = False
 
     def send_msg(self, msg):
-        if BIDIR:
+        if cfg.BIDIR:
             log_info(f'sending: {repr(msg)}')
             os.write(fd, msg.encode())
         else:
@@ -348,25 +352,25 @@ class Terminal:
             self.cancel_deferred_wrap()
         if cmd == '@':
             log_esc('[CSI @ = ICH] insert blank characters')
-            nchars = min(max(args[0], 1), COLS-self.x)
+            nchars = min(max(args[0], 1), cfg.COLS-self.x)
             line = self.framebuffer[self.y]
-            line = line[:self.x] + [(self.attr, 0) for i in range(nchars)] + line[self.x:COLS-nchars]
+            line = line[:self.x] + [(self.attr, 0) for i in range(nchars)] + line[self.x:cfg.COLS-nchars]
             self.framebuffer[self.y] = line
         elif cmd == 'A':
             log_esc('[CSI A = CUU] move cursor up')
             self.y = max(self.y - max(args[0], 1), self.top if self.origin_mode else 0)
         elif cmd == 'B':
             log_esc('[CSI B = CUD] move cursor down')
-            self.y = min(self.y + max(args[0], 1), self.bottom if self.origin_mode else ROWS-1)
+            self.y = min(self.y + max(args[0], 1), self.bottom if self.origin_mode else cfg.ROWS-1)
         elif cmd == 'C':
             log_esc('[CSI C = CUF] move cursor forward')
-            self.x = min(self.x + max(args[0], 1), COLS-1)
+            self.x = min(self.x + max(args[0], 1), cfg.COLS-1)
         elif cmd == 'D':
             log_esc('[CSI D = CUB] move cursor backward')
             self.x = max(self.x - max(args[0], 1), 0)
         elif cmd == 'G':
             log_esc('[CSI G = CHA] set column number')
-            self.x = min(max(args[0]-1, 0), COLS-1)
+            self.x = min(max(args[0]-1, 0), cfg.COLS-1)
         elif cmd == 'H':
             log_esc('[CSI H = CUP] set cursor position')
             self.set_cursor_pos(*args)
@@ -389,9 +393,9 @@ class Terminal:
                 self.scroll_up(self.y, max(args[0], 1))
         elif cmd == 'P':
             log_esc('[CSI P = DCH] delete characters')
-            nchars = min(max(args[0], 1), COLS-self.x)
+            nchars = min(max(args[0], 1), cfg.COLS-self.x)
             line = self.framebuffer[self.y]
-            line = line[:self.x] + line[self.x+nchars:COLS] + [(self.attr, 0) for i in range(nchars)]
+            line = line[:self.x] + line[self.x+nchars:cfg.COLS] + [(self.attr, 0) for i in range(nchars)]
             self.framebuffer[self.y] = line
         elif cmd == 'S':
             log_esc('[CSI S = SU] scroll up')
@@ -401,9 +405,9 @@ class Terminal:
             self.scroll_down(self.top, max(args[0], 1))
         elif cmd == 'X':
             log_esc('[CSI X = ECH] erase characters')
-            nchars = min(max(args[0], 1), COLS-self.x)
+            nchars = min(max(args[0], 1), cfg.COLS-self.x)
             line = self.framebuffer[self.y]
-            line = line[:self.x] + [(self.attr, 0) for i in range(nchars)] + line[self.x+nchars:COLS]
+            line = line[:self.x] + [(self.attr, 0) for i in range(nchars)] + line[self.x+nchars:cfg.COLS]
             self.framebuffer[self.y] = line
         elif cmd == '?W' and args[0] == 5:
             log_esc('[CSI ? W = DECST8C] reset tab stops')
@@ -424,7 +428,7 @@ class Terminal:
             self.send_msg('\x1b[>6;0;0c')
         elif cmd == 'd':
             log_esc('[CSI d = VPA] set row number')
-            self.y = min(max(args[0]-1, 0), ROWS-1)
+            self.y = min(max(args[0]-1, 0), cfg.ROWS-1)
         elif cmd == 'f':
             log_esc('[CSI f = HVP] horizontal vertical position')
             self.set_cursor_pos(*args)
@@ -433,7 +437,7 @@ class Terminal:
             if args[0] == 0:
                 self.tabs[self.x] = False
             elif args[0] == 3:
-                self.tabs = [False] * COLS
+                self.tabs = [False] * cfg.COLS
         elif cmd == 'm':
             log_esc('[CSI m = SGR] select graphic rendition')
             self.proc_sgr(args)
@@ -459,9 +463,9 @@ class Terminal:
             log_esc('[CSI > q = XTVERSION] report xterm version - unimplemented')
         elif cmd == 'r':
             log_esc('[CSI r = DECSTBM] set scrollable region')
-            top, bottom, *_ = args + [ROWS]
-            self.top = min(max(top-1, 0), ROWS-1)
-            self.bottom = min(max(bottom-1, self.top), ROWS-1)
+            top, bottom, *_ = args + [cfg.ROWS]
+            self.top = min(max(top-1, 0), cfg.ROWS-1)
+            self.bottom = min(max(bottom-1, self.top), cfg.ROWS-1)
             if self.origin_mode:
                 self.x, self.y = 0, top
             else:
@@ -826,7 +830,7 @@ class Terminal:
         log_debug(f'char: {char}, {chr(char)}')
         if self.line_drawing:
             char = self.line_drawing_map(char)
-        if 0 <= self.x < COLS and 0 <= self.y < ROWS:
+        if 0 <= self.x < cfg.COLS and 0 <= self.y < cfg.ROWS:
             if self.deferred_wrap:
                 log_debug('deferred wrap triggered')
                 self.deferred_wrap = False
@@ -834,7 +838,7 @@ class Terminal:
                 self.x = 0
             self.framebuffer[self.y][self.x] = (self.attr, char)
             self.x += 1
-            if self.x >= COLS and self.wrap:
+            if self.x >= cfg.COLS and self.wrap:
                 log_debug('deferred wrap activated')
                 self.deferred_wrap = True
                 self.x -= 1
@@ -843,10 +847,10 @@ class Terminal:
     def show(self):
         if term.dirty:
             dm.fill((0, 0, 0))
-            for j in range(ROWS):
+            for j in range(cfg.ROWS):
                 jr = j - self.scrollback_pos
                 line = self.framebuffer[jr] if jr >= 0 else self.scrollback[jr]
-                for i in range(COLS):
+                for i in range(cfg.COLS):
                     attr, cval = line[i]
                     bg = (attr & 0xfc0) >> 6
                     fg = attr & 0x03f
@@ -856,10 +860,12 @@ class Terminal:
                         bg, fg = fg, bg
                     bg_rgb = (((bg >> 4) & 3) * 85, ((bg >> 2) & 3) * 85, (bg & 3) * 85)
                     fg_rgb = (((fg >> 4) & 3) * 85, ((fg >> 2) & 3) * 85, (fg & 3) * 85)
-                    pg.draw.rect(dm, bg_rgb, pg.Rect(i * CWIDTH + HMARGIN, j * CHEIGHT + VMARGIN, CWIDTH, CHEIGHT))
+                    pg.draw.rect(dm, bg_rgb, pg.Rect(i * cfg.CWIDTH + cfg.HMARGIN,
+                        j * cfg.CHEIGHT + cfg.VMARGIN, cfg.CWIDTH, cfg.CHEIGHT))
                     if cval not in (0x00, 0xad):
                         surf = font.render(chr(cval), fg_rgb)[0]
-                        dm.blit(surf, (i * CWIDTH + CXSHIFT + HMARGIN, j * CHEIGHT + CYSHIFT + VMARGIN))
+                        dm.blit(surf, (i * cfg.CWIDTH + cfg.CXSHIFT + cfg.HMARGIN,
+                            j * cfg.CHEIGHT + cfg.CYSHIFT + cfg.VMARGIN))
             pg.display.flip()
             term.dirty = False
 
@@ -902,9 +908,10 @@ raw_key_map = {
 }
 key_ignore = {pg.K_LSHIFT, pg.K_RSHIFT, pg.K_LCTRL, pg.K_RCTRL, pg.K_LALT, pg.K_RALT, pg.K_LMETA, pg.K_RMETA, pg.K_CAPSLOCK}
 
-event_ignore = {pg.MOUSEMOTION, pg.WINDOWSHOWN, pg.WINDOWCLOSE, pg.WINDOWHIDDEN, pg.WINDOWFOCUSGAINED, pg.WINDOWFOCUSLOST,
-                pg.WINDOWTAKEFOCUS, pg.WINDOWEXPOSED, pg.WINDOWMOVED, pg.WINDOWENTER, pg.WINDOWLEAVE, pg.ACTIVEEVENT,
-                pg.AUDIODEVICEADDED}
+event_ignore = {pg.KEYDOWN, pg.KEYUP, pg.MOUSEMOTION, pg.MOUSEBUTTONDOWN, pg.MOUSEBUTTONUP, pg.WINDOWSHOWN, pg.WINDOWCLOSE,
+                pg.WINDOWHIDDEN, pg.WINDOWFOCUSGAINED, pg.WINDOWFOCUSLOST, pg.WINDOWTAKEFOCUS, pg.WINDOWEXPOSED,
+                pg.WINDOWMOVED, pg.WINDOWENTER, pg.WINDOWLEAVE, pg.WINDOWSIZECHANGED, pg.WINDOWRESIZED, pg.WINDOWMINIMIZED,
+                pg.WINDOWMAXIMIZED, pg.WINDOWRESTORED, pg.ACTIVEEVENT, pg.AUDIODEVICEADDED}
 
 def sig_handler(_sig, _frame):
     exit()
@@ -924,16 +931,17 @@ while True:
         else:
             event_queue.append(e)
 
-    if event_queue:
+    event_timer = pg.time.get_ticks() + 10
+    while event_queue and pg.time.get_ticks() < event_timer:
         e = event_queue.popleft()
         if e.type == pg.KEYDOWN:
             mod = ((1 if e.mod & pg.KMOD_SHIFT else 0) +
                    (2 if e.mod & pg.KMOD_LALT else 0) +
                    (4 if e.mod & pg.KMOD_CTRL else 0))
             if e.key == pg.K_PAGEUP and mod == 1:
-                term.scrollback_page(max(ROWS//2, 1))
+                term.scrollback_page(max(cfg.ROWS//2, 1))
             elif e.key == pg.K_PAGEDOWN and mod == 1:
-                term.scrollback_page(-max(ROWS//2, 1))
+                term.scrollback_page(-max(cfg.ROWS//2, 1))
             elif e.key in key_ignore:
                 pass
             elif e.key in key_map:
@@ -965,6 +973,13 @@ while True:
                 log_warn('key: ', e.key, e)
         elif e.type == pg.VIDEOEXPOSE:
             term.dirty = True
+        elif e.type == pg.VIDEORESIZE:
+            w, h = e.size
+            cfg.COLS, cfg.ROWS = (w-6)//cfg.CWIDTH, h//cfg.CHEIGHT
+            cfg.HMARGIN, cfg.VMARGIN = (w-cfg.COLS*cfg.CWIDTH)//2, 0
+            if sys.version_info >= (3, 11):
+                termios.tcsetwinsize(fd, (cfg.ROWS, cfg.COLS))
+            term.reset()
         elif e.type in event_ignore:
             pass
         else:
