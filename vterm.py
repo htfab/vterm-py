@@ -1,11 +1,6 @@
 #!/usr/bin/env python
 
-import sys
-import os
-import termios
-import signal
-import collections
-import types
+import sys, os, types, collections, signal, termios
 
 cfg = types.SimpleNamespace()
 cfg.COLS, cfg.ROWS = 128, 48
