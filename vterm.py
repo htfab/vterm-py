@@ -111,11 +111,11 @@ open('/proc/self/comm', 'w').write('vterm')
 pg.display.init()
 pg.freetype.init()
 pg.display.set_caption('VTerm')
-pg.display.set_icon(pg.image.load(rel_path('vterm.png')))
+pg.display.set_icon(pg.image.load(rel_path('img/vterm.png')))
 dm = pg.display.set_mode((cfg.COLS*cfg.CWIDTH+2*cfg.HMARGIN, cfg.ROWS*cfg.CHEIGHT+2*cfg.VMARGIN), pg.RESIZABLE)
 dm.fill((0, 0, 0))
 clk = pg.time.Clock()
-font = pg.freetype.Font(rel_path("ter-u16v.bdf"))
+font = pg.freetype.Font(rel_path("fonts/terminus-u16v.bdf"))
 
 def set_key_repeat(value):
     if value:
