@@ -743,7 +743,7 @@ class Terminal:
     def put_char(self, char):
         if not self.escape and char != 0x1b:
             self.last_char = ''
-        if self.escape and (char >= 0x20 or char == 0x1b):
+        if self.escape and (char >= 0x20 or char == 0x1b or char == 0x07):
             if char in (0x1b, 0x9c, 0x5c, 0x07):
                 self.escape = char == 0x1b
                 if self.esc_buf:
